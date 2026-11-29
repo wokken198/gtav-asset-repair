@@ -525,6 +525,43 @@ def missing_textures(ydd: str, ytd_names) -> list[str]:
     return sorted(set(missing))
 
 
+def _trim_refs(refs: list[tuple[int, int]], limit: int) -> list[tuple[int, int]]:
+    """Pick the textured drawables to keep when the ymt has more than the ydd.
+
+    The first textured drawable of a component is its default variant, so it
+    must survive even when the counts do not line up; surplus rows come off the
+    tail components first. Slicing the flat list instead (the old behaviour)
+    silently emptied whichever component sat last.
+    """
+    if limit < 0:
+        limit = 0
+    if len(refs) <= limit:
+        return list(refs)
+    groups: dict[int, list[tuple[int, int]]] = {}
+    for ref in refs:
+        groups.setdefault(ref[0], []).append(ref)
+    drop: set[tuple[int, int]] = set()
+    need = len(refs) - limit
+    for k in sorted(groups, reverse=True):
+        if need <= 0:
+            break
+        entries = groups[k]
+        take = min(max(len(entries) - 1, 0), need)
+        for ref in entries[len(entries) - take:]:
+            drop.add(ref)
+        need -= take
+    if need > 0:
+        # every component is down to its default variant; drop whole ones from
+        # the tail so the totals still line up
+        for ref in reversed(refs):
+            if need <= 0:
+                break
+            if ref not in drop:
+                drop.add(ref)
+                need -= 1
+    return [ref for ref in refs if ref not in drop]
+
+
 def align_ymt(content, ydd_total: int) -> list[str]:
     """Trim the ymt so it declares exactly the drawables the ydd has.
 
@@ -544,7 +581,7 @@ def align_ymt(content, ydd_total: int) -> list[str]:
     refs = [(k, di) for k, item in enumerate(items)
             for di, drawbl in enumerate(item.get("aDrawblData3") or [])
             if drawbl.get("aTexData")]
-    keep = refs[:ydd_total]
+    keep = _trim_refs(refs, ydd_total)
     kept = set(keep)
     changes: list[str] = []
     if len(keep) != len(refs):
