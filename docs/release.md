@@ -1,53 +1,73 @@
 # Release checklist
 
-Text-only steps first, build last: the build is the only part that pins the CPU for a couple of
-minutes, so everything that can fail early is checked before it starts.
+Run it top to bottom. The build is the only step that pins the CPU for a couple
+of minutes, so everything that can fail cheaply is checked first.
 
-## 1. Before building
+## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q      # expect: Ran 45 tests, OK
-node --check dsh-plugin/index.js             # syntax only; use the bundled node if PATH has none
+python -m unittest discover -s tests -q        # expect: Ran 105 tests, OK
+node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null
 python -m json.tool dsh-plugin/locale/zh.json > /dev/null
 ```
 
-- `gui.VERSION`, `pyproject.toml` and `dsh-plugin/package.json` must carry the same version.
-- `CHANGELOG.md` has a section for that version.
-- `dsh-plugin/vendor/gtav_asset_repair/*.py` is byte-identical to `src/gtav_asset_repair/*.py`
-  (`diff -r src/gtav_asset_repair dsh-plugin/vendor/gtav_asset_repair`).
-- `tests/_tmp` does not exist any more; the test run recreates it, so delete it last.
+- Three places must carry the same version: `gui.py::VERSION`,
+  `pyproject.toml` and `dsh-plugin/package.json`. (`__init__.__version__` is not
+  read by the release; keep it in step anyway so nothing reports two versions.)
+- `CHANGELOG.md` has a section for that version and no longer calls it
+  `[Unreleased]`.
+- `dsh-plugin/vendor/gtav_asset_repair/*.py` is byte-identical to
+  `src/gtav_asset_repair/*.py`:
+  `diff -r src/gtav_asset_repair dsh-plugin/vendor/gtav_asset_repair`.
+  The plugin still works without this, but it quietly ships old behaviour —
+  see [dsh-plugin-sync.md](dsh-plugin-sync.md).
+- `tests/_tmp` does not exist any more; the test run recreates it, so delete it
+  last.
 
 ## 2. Build
 
-```bash
-pyinstaller --noconfirm --clean --onedir --windowed --name gtav_asset_repair \
-  --icon resources/gtav_asset_repair.ico \
-  --add-binary "texconv.exe;." \
-  --add-data "resources;resources" \
-  --paths src --hidden-import PIL.ImageTk packaging/gui_entry.py
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1 -Py "<python>"
 ```
 
-Then zip `dist/gtav_asset_repair` (the folder, not just the exe) as `gtav_asset_repair-portable.zip`.
+Output: `dist/gtav-asset-repair/` (the onedir folder) and
+`dist/gtav-asset-repair-portable.zip`. The script finds `texconv.exe` next to
+the repo or one level up; pass `-Texconv <path>` when it lives elsewhere.
 
-The one-file variant is optional and only useful for people who keep it somewhere writable:
+The script has no one-file switch. That variant is optional, is not what the
+release ships, and only helps when the exe has to sit somewhere writable — run
+PyInstaller by hand if it is ever needed:
 
-```bash
-pyinstaller --noconfirm --clean --onefile --windowed --name gtav_asset_repair --runtime-tmpdir . \
-  --icon resources/gtav_asset_repair.ico --add-binary "texconv.exe;." \
-  --add-data "resources;resources" --paths src --hidden-import PIL.ImageTk packaging/gui_entry.py
+```powershell
+pyinstaller --noconfirm --clean --onefile --windowed --name gtav-asset-repair `
+  --runtime-tmpdir . --icon resources/gtatools.ico --add-binary "texconv.exe;." `
+  --add-data "resources;resources" --paths src --hidden-import PIL.ImageTk `
+  packaging/gui_entry.py
 ```
 
 ## 3. Smoke test the packaged build
 
-- start it, check the window title carries the version
-- switch to English and back: navigation width must not move, both switches must stay visible
-- open each of the four pages once
+Source-version tests passing does not mean the packaged build runs — a missing
+`import` in a page module only fires when that page is opened.
+
+- start it, check the title carries the version
+- switch to English and back: navigation width must not move, both switches
+  must stay visible
+- open every page once
 - compress one `.ytd` with a copy on hand and confirm `*.ytd.bak` appears
 - `ped check` on a folder of pairs: rows either green or red, never blank
+- `mips check` on a loose `.dds` and on a `.ytd`: both produce rows
+- `gen8to9` on one file: the output carries the gen9 RSC7 version
 
 ## 4. Publish
 
-Only after the smoke test, and only when asked: push the tree, re-pin `market/index.json` to the new
-commit, tag `vX.Y.Z`, create the release, then verify the badge on CI.
+Confirm before every action — a previous release's permission does not carry
+over. The order:
+
+1. push the tree
+2. re-pin `market/index.json` to the new commit
+3. tag `vX.Y.Z`
+4. create the release and upload the portable zip
+5. verify the badge on CI

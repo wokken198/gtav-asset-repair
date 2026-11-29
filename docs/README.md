@@ -1,51 +1,73 @@
 # Docs
 
-Where to look, depending on what you are trying to do.
+Every document in this folder answers one question. Start with the table below
+and follow one link instead of reading top to bottom.
 
-| If you want to | Read |
-|---|---|
-| understand what the toolkit does, then install it | [README](../README.md) |
-| run one command and see what happens | [README § normals](../README.md#normals), then `audit`, `scale`, `pack` |
-| use a window instead of the command line | [README → GUI](../README.md#gui) |
-| build the Windows exe | [README → GUI](../README.md#gui) |
-| install the DeepSeek Harness bundle | [README § Use it as a DeepSeek Harness plugin](../README.md#use-it-as-a-deepseek-harness-plugin) |
-| see how the bundle is wired together | [dsh-plugin/docs/DETAIL.md](../dsh-plugin/docs/DETAIL.md) |
-| add this repository as a DSH market index | `https://cdn.jsdelivr.net/gh/wokken198/gtav-asset-repair@main/market/index.json` |
-| avoid the mistakes this repo exists to document | [README § Known pitfalls](../README.md#known-pitfalls-this-repo-encodes) |
-| see what is inside a `.ytd` without opening CodeWalker | [README § ytd list](../README.md#ytd-list) |
-| find textures whose mip chain is too short | [README § mips check](../README.md#mips-check), then [why-mips.md](why-mips.md) |
-| understand why textures shimmer in the distance (missing mip levels) | [why-mips.md](why-mips.md) |
+| you want to | read |
+| --- | --- |
+| install the toolkit and run one command | [README](../README.md) |
+| use a window instead of a command line | [README](../README.md) |
+| build the Windows exe | [release.md](release.md) |
+| understand why badges shimmer without mip maps | [why-mips.md](why-mips.md) |
+| find textures whose mip chain is too short | `gtav-asset-repair mips check`, then [why-mips.md](why-mips.md) |
+| see what is inside a `.ytd` without CodeWalker | `gtav-asset-repair ytd list` |
+| check or repair a ped `.ymt` | [ped-ymt-rules.md](ped-ymt-rules.md) |
+| understand why CodeWalker was replaced | [fivefury-probe.md](fivefury-probe.md) |
+| know which header fields must never be guessed | [pitfalls.md](pitfalls.md) |
+| ship a DSH plugin release | [dsh-plugin-sync.md](dsh-plugin-sync.md) |
 | see what changed in each version | [CHANGELOG.md](../CHANGELOG.md) |
+
+## Reference documents
+
+| document | covers | for |
+| --- | --- | --- |
+| [ped-ymt-rules.md](ped-ymt-rules.md) | CPedVariationInfo field layout, the four invariants, the traps that pass every count check while being wrong | anyone touching `ped.py`; the source of truth for `ped check` / `ped fix` |
+| [pitfalls.md](pitfalls.md) | implementation details behind the normal-map, rescale, repack and override-order bugs the repo exists to encode | anyone changing the code or reproducing the numbers |
+| [fivefury-probe.md](fivefury-probe.md) | the evaluation that removed CodeWalker: read/write parity, the three header patches, in-game verification, packaging cost | anyone maintaining the binary writers |
+| [why-mips.md](why-mips.md) | what a mip chain is, what missing levels look like in motion, what it costs, and which textures are exempt | users troubleshooting shimmer |
+| [release.md](release.md) | the release checklist: version pins, vendor sync, build, smoke test, publish | maintainers |
+| [dsh-plugin-sync.md](dsh-plugin-sync.md) | why the DSH plugin ships a frozen copy of the package, what is out of date, two new preconditions, how to prove the copy works | maintainers |
+
+## The ten commands
+
+| command | does |
+| --- | --- |
+| `normals` | badge diffuse → tangent-space normal map (DDS), optional contact sheet |
+| `audit` | audit a `CPedVariationInfo` `.ymt.xml` against the vanilla rules |
+| `scale` | rescale DDS files, keeping pixel format and mip depth |
+| `pack` | build a `.ytd` from a CodeWalker XML export plus a DDS folder; no CodeWalker install needed |
+| `ytd` | inspect a texture dictionary: names, sizes, formats, mip counts |
+| `lite` | write a smaller `.ytd` (cap / tier / aggressive) |
+| `mips` | report or repair incomplete mip chains |
+| `ped` | audit or repair a ped `.ymt` against its `.ydd` |
+| `gen8to9` | upgrade a gen8 pack to gen9: YTD re-header, YDD/YFT rebuild, YMT/YLD passthrough |
+| `rpf` | compact an `.rpf` container so freed space reaches disk |
+
+Full flags: `gtav-asset-repair <command> --help`.
 
 ## Repository layout
 
 ```
-src/gtav_asset_repair/          the Python package (cli, dds, normals, ymt, ytd, cw)
-tests/                 unittest suite, no game files required
-packaging/gui_entry.py PyInstaller entry point for the GUI
-resources/gtav_asset_repair.ico window icon, generated, brand-free
-resources/pack_ytd.ps1 the CodeWalker bridge used by `gtav-asset-repair pack`
-resources/ytd_inspect.ps1  the CodeWalker bridge used by `ytd list` and `mips check`
-dsh-plugin/            the installable DeepSeek Harness bundle
-  vendor/gtav_asset_repair/     a byte-identical copy of src/gtav_asset_repair
-  docs/DETAIL.md       what each tool does and how it is configured
-market/index.json      market index entry (git source, pinned commit)
-docs/images/           figures used by the README
+src/gtav_asset_repair/      the Python package
+tests/                      unittest suite, no game files required
+packaging/gui_entry.py      PyInstaller entry point for the GUI
+packaging/build_win.ps1     the Windows build script
+resources/                  window icon and generators
+dsh-plugin/                 the installable DeepSeek Harness bundle
+  vendor/gtav_asset_repair/ a frozen copy of src/gtav_asset_repair (see dsh-plugin-sync.md)
+  docs/DETAIL.md            what each tool does and how it is configured
+market/index.json           market index entry (git source, pinned commit)
+docs/images/                figures used by the README and why-mips.md
 ```
 
-`src/gtav_asset_repair` and `dsh-plugin/vendor/gtav_asset_repair` are kept byte-identical on purpose: the bundle has to work
-without `pip install`, so it carries its own copy. Change one, change the other.
-
-## The four commands, in one line each
-
-- `gtav-asset-repair normals` — badge diffuse → tangent-space normal (DDS), optional contact sheet
-- `gtav-asset-repair audit` — check a `CPedVariationInfo` (`.ymt`) against vanilla's rules
-- `gtav-asset-repair scale` — resize DDS files, keeping pixel format and mip depth
-- `gtav-asset-repair pack` — build a `.ytd` from a CodeWalker XML export plus DDS files
-
-Full flags: `gtav_asset_repair <command> --help`.
+`src/gtav_asset_repair` and `dsh-plugin/vendor/gtav_asset_repair` are the same
+package, synced by `packaging/sync_plugin.py`. The bundle has to work without
+`pip install`, so it carries its own copy; the plugin copy can lag `src/` between
+releases, and [dsh-plugin-sync.md](dsh-plugin-sync.md) has the check that catches
+it.
 
 ## Not covered here
 
-Game assets. None are in this repository — every command reads from your own install, and the figures in
-`docs/images/` are drawn by a script, not extracted from the game.
+Game assets. None are in this repository; every command reads from your own
+install, and the figures under `docs/images/` are drawn by a script, not
+extracted from the game.

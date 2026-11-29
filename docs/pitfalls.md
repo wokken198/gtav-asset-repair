@@ -1,47 +1,70 @@
 # Implementation notes
 
-Details that matter if you want to change the code or reproduce the numbers. None of this is
-required to use the tool.
+The details behind the bugs this repository exists to encode. None of it is
+needed to *use* the tool; it matters if you change the code or want to
+reproduce the numbers. Each section states the rule first, then why.
 
 ## Normal maps
 
-Height is `0.7 * percentile-normalised luma + 0.3 * alpha`, then a Gaussian blur, then the gradient
-scaled by `--strength`. The atlas margin is forced flat to `(128,128,255)` so a rectangle never shows
-around the art.
+**Height field.** `0.7 * percentile-normalised luma + 0.3 * alpha`, then a
+Gaussian blur, then the gradient scaled by `--strength`. Luminance drives relief
+so engraved lettering keeps its shape instead of becoming a bump.
 
-Measured on vanilla badges: median slope 0.7–2.3°, bevels 25–35°, flat areas 53–71%. The default
-`--strength 4.5` lands in that range; flat decals want 8–10, chrome or baked specular 4–5, text-only 6–7.
+**Atlas margin.** Forced flat to `(128,128,255)`. Without it the gradient picks
+up the atlas border and a rectangle shows around the art.
+
+**Strength.** Measured on vanilla badges: median slope 0.7–2.3°, bevels 25–35°,
+flat areas 53–71 %. The default `--strength 4.5` lands in that range. Flat
+printed decals want 8–10, chrome or baked specular 4–5, text-only art 6–7.
+
+**Green channel sign.** The G channel follows the *negative* height gradient
+(`-gy`). Writing `+gy` produces an engraving where vanilla has a raised badge —
+it looks plausible in isolation and wrong in game.
 
 ## Rescaling
 
-RGB and alpha are resized **separately**. Pillow ≥ 12 premultiplies alpha when resizing RGBA, which
-darkens translucent art — reading the four channels apart avoids it. Target size rounds to a multiple
-of 4; mip depth is preserved but capped to the new chain.
+**Resize RGB and alpha separately.** Pillow ≥ 12 premultiplies alpha when
+resizing an RGBA image and does not reverse it, which darkens translucent art.
+Reading the four channels apart avoids it.
 
-## Repacking
+**Never upscale.** A target long edge larger than the source keeps the original
+size; the tool does not interpolate detail that does not exist.
 
-`pack --original` copies `G9_UsageData`, `G9_Flags`, `UsageData`, `UsageFlags` and `ExtraFlags` from an
-existing archive, matched by texture name. CodeWalker's XML export does not carry those gen9
-render-target bits. The archive still loads without them, but scripted render targets (dashboard
-dials and similar) crash when drawn.
+**Mip depth.** Preserved through the resize, then capped to the new chain length.
+Target sizes round to a multiple of 4, which is what the DXT block layout wants.
 
-XML → `.ytd` is lossy for `script_rt_*` textures in general: always pack with `--original` when you
-have a reference archive to copy from.
+## Repacking a `.ytd`
 
-CodeWalker's DDS export flattens `A8R8G8B8` to 8 bpp grayscale, so exported channel statistics lie
-for mask-style textures (plate fonts, glyph atlases). Read `TextureData.FullData` if it matters.
+**`--original` is the default that matters.** `pack --original` copies
+`G9_UsageData`, `G9_Flags`, `UsageData`, `UsageFlags` and `ExtraFlags` from an
+existing archive, matched by texture name. CodeWalker's XML export does not carry
+those gen9 render-target bits. The archive still loads without them, but scripted
+render targets (dashboard dials and similar) crash when drawn — the classic
+"restart the engine and it dies on spawn" bug.
 
-Legacy vertex data exports as `<Data2>` while the importer only reads `<Data>`; a legacy `.ydd`
-round-tripped through XML silently loses its meshes. Merge legacy peds from the binary.
+XML → `.ytd` is lossy for `script_rt_*` textures in general. Always pack with
+`--original` when a reference archive is available.
+
+**CodeWalker's DDS export flattens `A8R8G8B8`** to 8 bpp grayscale, so exported
+channel statistics lie for mask-style textures (plate fonts, glyph atlases).
+Read `TextureData.FullData` if the channel values matter.
+
+**Legacy vertex data exports as `<Data2>`** while the importer only reads
+`<Data>`, so a legacy `.ydd` round-tripped through XML silently loses its meshes.
+Merge legacy peds from the binary.
 
 ## Ped variation files
 
-The key in `compInfos` is the **slot index inside `availComp`**, not the component's position in
-`aComponentData3`. `numAvailTex` is the sum of `aTexData` over that component's drawables. `texId` is
-a race suffix (0 uni, 1 whi, 2 bla, 3 chi, 4 lat), not a texture slot. Full structure in
+The key in `compInfos` is the **slot index inside `availComp`**, not the
+component's position in `aComponentData3`. `numAvailTex` is the sum of `aTexData`
+over that component's drawables. `texId` is a race variant selector (0 uni,
+1 whi, 2 bla, 3 chi, 4 lat), not a texture slot. Full structure, the four
+invariants and the traps that still pass every count check are in
 [ped-ymt-rules.md](ped-ymt-rules.md).
 
 ## Override order
 
-Patch-DLC override order follows `dlclist.xml`, not `setup2.xml`'s `<order>`: a texture shipped in a
-later-loading pack wins even when an earlier pack declares the same name.
+Patch-DLC override order follows `dlclist.xml`, **not** `setup2.xml`'s
+`<order>`: a texture shipped in a later-loading pack wins even when an earlier
+pack declares the same name. When two mods both replace a badge, the one whose
+pack loads last is the one visible in game regardless of filename.
