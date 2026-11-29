@@ -8,7 +8,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
-from gtav_asset_repair import cli, dds, normals, ymt, ytd  # noqa: E402
+from gtav_asset_repair import cli, dds, lite, normals, ymt, ytd  # noqa: E402
 
 TMP = os.path.join(HERE, "_tmp")
 os.makedirs(TMP, exist_ok=True)
@@ -162,6 +162,19 @@ class TestYmtAudit(unittest.TestCase):
     def test_hex_avail(self):
         self.assertEqual(ymt.parse_avail("00FF0102"), [0, 255, 1, 2])
         self.assertEqual(ymt.parse_avail("0 255 1"), [0, 255, 1])
+
+
+class TestNeedsMips(unittest.TestCase):
+    def test_short_chain_on_visible_texture_is_flagged(self):
+        self.assertTrue(lite.needs_mips(1536, 1536, 1, "head_diff_000_a"))
+        self.assertTrue(lite.needs_mips(1024, 1024, 10, "hair_000_a"))
+
+    def test_small_and_render_target_textures_are_left_alone(self):
+        self.assertFalse(lite.needs_mips(64, 64, 5, "teef_000_a"))
+        self.assertFalse(lite.needs_mips(1024, 1024, 10, "script_rt_dials"))
+
+    def test_complete_chain_is_not_flagged(self):
+        self.assertFalse(lite.needs_mips(1024, 1024, 11, "x"))
 
 
 class TestYtd(unittest.TestCase):
