@@ -2,6 +2,21 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.7.7.8] - 2026-11-30
+
+Three defects on the texture and ped pages.
+
+### Fixed
+
+- `ped fix`: trimming a `.ymt` that declares more drawables than its `.ydd` no longer removes the
+  last component's only variant. Entries are trimmed component by component, keeping each
+  component's first variant, so a file whose `decl` component has a single drawable keeps it.
+- MIP check page: a loose `.dds` added to the list was inspected as a texture dictionary and came
+  back with zero rows. It is now read through its DDS header, so its mip chain is reported.
+- Textures YTD page: a file whose textures are missing usable mips is listed in red with a
+  `N short mip` note. Textures below 256 px and `script_rt_*` render targets are not flagged,
+  and the MIP check page counts its problems with the same rule.
+
 ## [0.7.7.7] - 2026-11-28
 
 Two Convert-page defects, the scratch-directory fallback, and the YTD page banner.
