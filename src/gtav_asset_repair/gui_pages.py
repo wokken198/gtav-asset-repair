@@ -715,7 +715,8 @@ class MipsPage(_Page):
                 total += 1
                 self.rows.append([path, tex.name, tex.width, tex.height, tex.format, have, need, None])
         self.render_rows()
-        missing = sum(1 for row in self.rows if row[5] < row[6])
+        missing = sum(1 for row in self.rows
+                      if lite.needs_mips(row[2], row[3], row[5], row[1]))
         self.summary.configure(text=self.app.t("mips.done", n=total, bad=missing, ok=total - missing))
         self.set_bar(1, 1)
 
@@ -743,7 +744,7 @@ class MipsPage(_Page):
             path, name, width, height, fmt, have, need, _ = row
             key = (path, name)
             mark = "☑" if key in self.checked else "☐"
-            tag = "missing" if have < need else "ok"
+            tag = "missing" if lite.needs_mips(width, height, have, name) else "ok"
             rowid = self.tree.insert("", "end", values=(mark, os.path.basename(path), name,
                                                         "%dx%d" % (width, height),
                                                         str(fmt).replace("D3DFMT_", ""),
@@ -1020,8 +1021,13 @@ class YtdPage(_Page):
             tag = "GEN9" if res.get("version") == ytdmod.YTD_VERSION_GEN9 else (
                 "GEN8" if res.get("legacy") else "?")
             count = len(res.get("textures") or [])
-            self.listbox.insert("end", "%s  %s  %d tex  %s" % (
-                os.path.basename(path), tag, count, _human(_size_of(path))))
+            thin = sum(1 for tex in (res.get("textures") or [])
+                       if lite.needs_mips(tex.width, tex.height, tex.mips, tex.name))
+            note = "  %d short mip" % thin if thin else ""
+            self.listbox.insert("end", "%s  %s  %d tex  %s%s" % (
+                os.path.basename(path), tag, count, _human(_size_of(path)), note))
+            if thin:
+                self.listbox.itemconfigure("end", foreground=self.app.c("danger"))
         legacy = [p for p in self.files if self.meta.get(p, {}).get("legacy")]
         if legacy:
             self.bad.configure(text=self.app.t("ytd.legacy"))
