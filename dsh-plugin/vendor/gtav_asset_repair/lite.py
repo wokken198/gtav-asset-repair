@@ -68,8 +68,29 @@ class Step:
         return (self.resize or self.reformat) and not self.skip
 
 
+MIP_MIN_SIDE = 256
+
+
 def _mips_for(width: int, height: int) -> int:
     return max(width, height).bit_length()
+
+
+def needs_mips(width: int, height: int, have: int, name: str = "") -> bool:
+    """True when a texture's mip chain is short *and* refilling it is worth it.
+
+    A short chain only matters on textures the camera sees shrunken: small
+    sprites and icons stay sharp at their one level, and script render targets
+    are sampled live, so flagging them would send the user after files that
+    either cannot or should not gain mips.
+    """
+    long_side = max(int(width), int(height))
+    if long_side < MIP_MIN_SIDE:
+        return False
+    if have >= long_side.bit_length():
+        return False
+    if str(name).lower().startswith("script_rt"):
+        return False
+    return True
 
 
 def _round4(value: int) -> int:
