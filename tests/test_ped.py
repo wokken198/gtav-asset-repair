@@ -272,6 +272,25 @@ class TestAlign(unittest.TestCase):
         self.assertEqual(c["aComponentData3"][5]["numAvailTex"], 1)
         self.assertEqual(len(c["aComponentData3"][0]["aDrawblData3"]), 17)
 
+    def test_keeps_a_lone_variant_when_the_tail_component_must_shrink(self):
+        # Nanami shape: 22 rows over five components, task holds two variants and
+        # decl holds one. Cutting the flat tail would drop decl and keep both task rows.
+        avail = [0, 255, 1, 255, 255, 255, 255, 2, 255, 3, 4, 255]
+        comps = [_component([1] * 15), _component([1] * 3), _component([1]),
+                 _component([1, 1]), _component([1])]
+        slot_of = {0: 0, 1: 2, 2: 7, 3: 9, 4: 10}
+        rows = [(slot_of[k], di) for k, comp in enumerate(comps)
+                for di in range(len(comp["aDrawblData3"]))]
+        c = _content(avail, comps, rows)
+        self.assertEqual(len(c["compInfos"]), 22)
+
+        self.assertTrue(ped.align_ymt(c, 21))
+        pairs = [ped._info_pair(r) for r in c["compInfos"]]
+        self.assertEqual(len(pairs), 21)
+        self.assertIn((10, 0), pairs)      # decl keeps its only variant
+        self.assertNotIn((9, 1), pairs)    # task loses its second one
+        self.assertEqual(c["availComp"][10], 4)  # the decl slot keeps its component
+
     def test_emptied_component_loses_its_availcomp_slot(self):
         c = self.kasumi()
         ped.align_ymt(c, 0)
