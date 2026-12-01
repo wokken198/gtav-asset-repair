@@ -4,6 +4,13 @@ on:
   push:
   pull_request:
 
+# One tree, one run: a newer push supersedes the run it would otherwise queue
+# behind.  Releases are pushed file by file, so a version bump briefly leaves
+# pyproject.toml and gui.py disagreeing; any run starting in that window fails.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unittest:
     runs-on: windows-latest
