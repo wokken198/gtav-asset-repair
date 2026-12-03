@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Tkinter front-end for gtav_asset_repair: badge diffuse -> tangent-space normal map.
 
 One window, no console. Two languages (EN / 中文) and two themes (light / dark)
@@ -28,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.7.7.8"
+VERSION = "0.8.0"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
