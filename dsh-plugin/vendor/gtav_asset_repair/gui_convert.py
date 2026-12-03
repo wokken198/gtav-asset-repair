@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Gen8 -> Gen9 folder converter page.
 
 The shape follows CodeWalker's "Convert Assets" dialog and Cfx's Alchemist: an
