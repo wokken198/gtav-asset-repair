@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """CPedVariationInfo (ped .ymt) consistency audit.
 
 Rules are taken from vanilla ped data, not from documentation:
