@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Process-wide switches that every writer checks.
 
 The GUI owns the persistence (``load_config`` / ``save_config`` in :mod:`gui`), so this
