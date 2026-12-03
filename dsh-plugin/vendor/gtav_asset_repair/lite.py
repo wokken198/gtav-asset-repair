@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Build a `lite.ytd`: re-encode the textures of an existing dictionary at a smaller size.
 
 The pipeline is export -> resize (texconv) -> pack.  gen9 dictionaries are read and
