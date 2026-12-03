@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Command line entry points."""
 from __future__ import annotations
 
