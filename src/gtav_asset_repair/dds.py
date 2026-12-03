@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Minimal DDS header handling + texconv based rescaling.
 
 Only the formats that show up in GTA vehicle/ped texture dictionaries are mapped;
