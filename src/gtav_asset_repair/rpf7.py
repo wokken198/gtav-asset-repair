@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Read and rebuild RPF7 archives without CodeWalker.
 
 CodeWalker's ``RpfFile.Defragment`` rewrites an archive in place, and on this machine it
