@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Read a `.ytd` texture dictionary and print its contents.
 
 Parsing runs in-process through the vendored fivefury reader (public domain, see
