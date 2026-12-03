@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """The MIP check and YTD compression pages.
 
 Both pages share one idea: pick files on the left, read what is inside on the
