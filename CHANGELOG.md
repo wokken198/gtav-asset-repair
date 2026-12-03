@@ -2,6 +2,26 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.8.0] - 2026-12-03
+
+Last feature release: legal text, and the documentation rewritten against the current code.
+
+### Added
+
+- Every module in `src/gtav_asset_repair/` now carries a copyright and licence header.
+- `NOTICE.md` gains a `Disclaimers` section: the project is unofficial, ships no game
+  assets, and only rebuilds containers from an install the user already owns.
+
+### Changed
+
+- `docs/` is reorganised around tasks instead of history. `README.md` is a command and
+  document index; `ped-ymt-rules.md` states the four invariants plus what the engine
+  actually tolerates; `fivefury-probe.md` is condensed to verdict, results and limits;
+  `release.md` matches `packaging/build_win.ps1`; `dsh-plugin-sync.md` describes the
+  vendoring that exists now.
+- The test workflow cancels superseded runs (`concurrency`), so a multi-commit push no
+  longer leaves red runs behind.
+
 ## [0.7.7.8] - 2026-11-30
 
 Three defects on the texture and ped pages.
