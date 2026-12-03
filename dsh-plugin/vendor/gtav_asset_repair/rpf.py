@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Compact an .rpf container so the space freed by texture compression reaches disk.
 
 Compression only shrinks what the game loads into memory; the archive keeps its old
