@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """PED variation audit: compare a ped's .ymt (CPedVariationInfo) with its .ydd.
 
 The checks follow what vanilla peds actually do:
