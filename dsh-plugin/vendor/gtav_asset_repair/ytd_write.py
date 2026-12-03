@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Write .ytd dictionaries through the vendored fivefury reader.
 
 fivefury's gen9 writer rebuilds every texture header from a hard-coded runtime
