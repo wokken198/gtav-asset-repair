@@ -23,6 +23,18 @@ The code is MIT licensed (see `LICENSE`). In practice that means:
   content is included here, and none of it is covered by this license. If you
   distribute such files, that is your own arrangement with their rights holders.
 
+## Disclaimers
+
+- **Unofficial.** This project is not affiliated with, endorsed by, or supported by
+  Rockstar Games or Take-Two Interactive. "Grand Theft Auto", "GTA", and every other
+  name your game install uses belong to their owners.
+- **Container work only.** The tools read, rebuild and repack resource containers from an
+  install you already own. They ship no game files, textures, models, audio, or brand
+  artwork, and nothing here grants a licence to the game data itself.
+- **Your inputs, your responsibility.** What you convert, where you install it and what a
+  game or a server does with the result is your call. The MIT licence above covers the
+  code, not the assets you feed it or the consequences of loading them.
+
 ## Third-party code
 
 ### fivefury 0.5.1 — vendored, Unlicense (public domain)
