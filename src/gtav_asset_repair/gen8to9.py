@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Upgrade legacy (gen8) GTA V resources to the enhanced (gen9) container.
 
 Ground truth: the four CodeWalker 30 dev48 "Asset Converter" output folders under
