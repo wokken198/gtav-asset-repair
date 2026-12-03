@@ -1,3 +1,6 @@
+# Copyright (c) 2026 wokken198
+# MIT licensed: see LICENSE.
+
 """Badge diffuse -> tangent-space normal map.
 
 The height field is deliberately simple and deterministic:
