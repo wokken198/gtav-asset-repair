@@ -2,6 +2,17 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.8.1] - 2026-12-09
+
+### Fixed
+
+- An empty `.yft` — a mod pack whose mesh header survived but whose vertex declaration
+  did not — is now rebuilt with the retail 25-vertex base mesh instead of being copied
+  unchanged. The copy kept the gen8 format, so the ped could not load and the game fell
+  back to the default model. The rebuilt fragment is gen9 (171) and keeps its own
+  skeleton, materials and physics.
+- The conversion report shows the repair in the row note; CLI runs print it too.
+
 ## [0.8.0] - 2026-12-03
 
 Last feature release: legal text, and the documentation rewritten against the current code.

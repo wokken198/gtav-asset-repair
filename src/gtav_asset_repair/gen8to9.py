@@ -40,10 +40,12 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import os
+import shutil
 import struct
 import zlib
 from dataclasses import dataclass, field
 
+from . import _base_ped_mesh
 from . import ytd as _ytdmod
 
 # RSC7 versions, read from bytes 4..8 of the file.
@@ -439,6 +441,44 @@ def readback_problems(source: bytes, converted: bytes) -> list[str]:
 GEN9_VERTEX_BUFFER_FLAGS = 0x00580409
 
 _YDD_SHIMS_READY = False
+_EMPTY_MESH_SHIMS_READY = False
+
+# Channel names fivefury's vertex decoder returns; an empty declaration decodes
+# to empty lists instead of raising (see _install_empty_mesh_shims).
+_EMPTY_VERTEX_CHANNELS = {
+    "positions": [], "normals": [], "tangents": [], "texcoords": [],
+    "colours0": [], "colours1": [], "blend_weights": [], "blend_indices": [],
+}
+
+# The note a repaired fragment carries; the GUI draws the translated key instead.
+YFT_FILLED_NOTE = "geometry was missing; filled with the built-in base mesh"
+YFT_FILLED_NOTE_KEY = "convert.yft.filled"
+
+
+def _install_empty_mesh_shims() -> None:
+    """Decode a mesh whose vertex declaration is empty as empty channels.
+
+    A modded fragment can keep its mesh header but lose the geometry: the
+    vertex count and stride read as zero, and fivefury rejects the whole
+    fragment with ``vertex count and stride must be positive``.  Decoding such
+    a mesh as empty channels lets the fragment load; :func:`convert_yft` then
+    fills the retail base mesh back in.
+    """
+    global _EMPTY_MESH_SHIMS_READY
+    if _EMPTY_MESH_SHIMS_READY:
+        return
+    reader = importlib.import_module("fivefury.ydr.reader")
+    original = reader._decode_vertices
+
+    def decode_vertices(vertex_bytes, vertex_count, stride, flags, types_value,
+                        **kwargs):
+        if not vertex_count or not stride:
+            return dict(_EMPTY_VERTEX_CHANNELS)
+        return original(vertex_bytes, vertex_count, stride, flags, types_value,
+                        **kwargs)
+
+    reader._decode_vertices = decode_vertices
+    _EMPTY_MESH_SHIMS_READY = True
 
 
 def _install_ydd_shims() -> None:
@@ -844,6 +884,7 @@ def _yft_modules():
     _install_resource_shims()
     _install_ydd_shims()
     _install_yft_shims()
+    _install_empty_mesh_shims()
     return (importlib.import_module("fivefury.yft"),
             importlib.import_module("fivefury.hashing"))
 
@@ -927,13 +968,39 @@ def _prepare_yft(yft) -> tuple[int, int, int]:
     return meshes, joints, states
 
 
-def convert_yft(raw: bytes) -> bytes:
+def _fill_base_meshes(meshes) -> str:
+    """Fill empty fragment meshes with the retail base mesh; returns a note.
+
+    Every retail ped fragment carries the same 25-vertex / 96-index base mesh,
+    and a modded fragment whose vertex declaration was lost can be rebuilt with
+    it: the skeleton, materials and physics stay as they are, only the palette
+    block comes back.  Meshes that already have geometry are left untouched.
+    """
+    if not any(not getattr(mesh, "positions", ()) for mesh in meshes):
+        return ""
+    base = _base_ped_mesh.decode()
+    for mesh in meshes:
+        if getattr(mesh, "positions", ()):
+            continue
+        for name in ("positions", "normals", "tangents", "texcoords", "colours0",
+                     "colours1", "blend_weights", "blend_indices", "bone_ids",
+                     "indices", "vertex_stride", "declaration_flags",
+                     "declaration_types", "vertex_buffer_flags", "render_mask",
+                     "flags"):
+            object.__setattr__(mesh, name, getattr(base, name))
+    return YFT_FILLED_NOTE
+
+
+def convert_yft(raw: bytes) -> tuple[bytes, str]:
     """Convert one gen8 .yft fragment (162) to gen9 (171).
 
     The fragment is decoded, the two gen9 header values are pinned, and the file
     is rebuilt against the gen9 runtime tables.  Every mesh channel, every
     material parameter, and every physics LOD survives; the bound geometry is
     re-quantised to int16, which is how gen9 stores it.
+
+    A fragment whose mesh header lost its vertex declaration is repaired with
+    the retail base mesh; the returned note says so.  Returns ``(payload, note)``.
     """
     yft_api, _hashing = _yft_modules()
     version = rsc7_version(raw)
@@ -942,9 +1009,10 @@ def convert_yft(raw: bytes) -> bytes:
             f"fragment RSC7 version {version}, expected {LEGACY_YFT_VERSION}")
     yft = yft_api.read_yft(raw)
     _prepare_yft(yft)
+    note = _fill_base_meshes(_collect_yft_meshes(yft))
     yft.version = GEN9_YFT_VERSION
     converted = yft_api.build_yft_bytes(yft)
-    return converted
+    return converted, note
 
 
 def _collect_yft_meshes(yft) -> list:
@@ -962,11 +1030,17 @@ def readback_yft_problems(source: bytes, converted: bytes) -> list[str]:
     if len(old_meshes) != len(new_meshes):
         problems.append(f"mesh count {len(old_meshes)} -> {len(new_meshes)}")
     for index, (before, after) in enumerate(zip(old_meshes, new_meshes)):
-        if _mesh_fingerprint(before) != _mesh_fingerprint(after):
-            problems.append(f"mesh {index}: vertex data differs")
         if int(getattr(after, "vertex_buffer_flags", 0) or 0) != GEN9_VERTEX_BUFFER_FLAGS:
             problems.append(f"mesh {index}: vertex buffer flags "
                             f"{int(getattr(after, 'vertex_buffer_flags', 0) or 0):#010x}")
+        if not getattr(before, "positions", ()):
+            # The source carried no geometry; the conversion fills the retail
+            # base mesh in, so a fingerprint comparison would always differ.
+            if not getattr(after, "positions", ()):
+                problems.append(f"mesh {index}: geometry is empty")
+            continue
+        if _mesh_fingerprint(before) != _mesh_fingerprint(after):
+            problems.append(f"mesh {index}: vertex data differs")
         before_material, after_material = before.material, after.material
         if before_material and after_material:
             if before_material.shader_name != after_material.shader_name:
@@ -996,11 +1070,12 @@ def convert_ytd(raw: bytes) -> bytes:
 
 
 def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
-    """Convert one resource by extension; returns (payload, action).
+    """Convert one resource by extension; returns (payload, action, note).
 
     ``action`` is ``"converted"`` for .ytd, ``"copied"`` for the version-identical
     .ymt/.yld, ``"placeholder"`` for a stub archive that only gets its version
-    byte rewritten.  Unsupported types raise :class:`UnsupportedResource`.
+    byte rewritten.  ``note`` carries a repair remark for the caller to show.
+    Unsupported types raise :class:`UnsupportedResource`.
     """
     ext = os.path.splitext(filename)[1].lower()
     version = rsc7_version(raw)
@@ -1010,10 +1085,10 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
         out = bytearray(raw)
         if ext == ".ytd" and version == LEGACY_YTD_VERSION:
             struct.pack_into("<I", out, 4, GEN9_YTD_VERSION)
-        return bytes(out), "placeholder"
+        return bytes(out), "placeholder", ""
     if ext == ".ytd":
         try:
-            return convert_ytd(raw), "converted"
+            return convert_ytd(raw), "converted", ""
         except UnsupportedResource:
             raise
         except Exception as exc:  # noqa: BLE001 - the reason is reported, not swallowed
@@ -1024,7 +1099,7 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
                 f"{type(exc).__name__}: {exc}") from exc
     if ext == ".ydd":
         try:
-            return convert_ydd(raw), "converted"
+            return convert_ydd(raw), "converted", ""
         except UnsupportedResource:
             raise
         except Exception as exc:  # noqa: BLE001 - the reason is reported, not swallowed
@@ -1036,7 +1111,8 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
                 f"{type(exc).__name__}: {exc}") from exc
     if ext == ".yft":
         try:
-            return convert_yft(raw), "converted"
+            payload, note = convert_yft(raw)
+            return payload, "converted", note
         except UnsupportedResource:
             raise
         except Exception as exc:  # noqa: BLE001 - the reason is reported, not swallowed
@@ -1049,7 +1125,7 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
             raise UnsupportedResource(
                 f"{filename}: {ext} RSC7 version {version}, expected {expected}; "
                 f"refusing to copy an unknown generation")
-        return raw, "copied"
+        return raw, "copied", ""
     if ext in _UNSUPPORTED:
         raise UnsupportedResource(f"{filename}: {_UNSUPPORTED[ext]}")
     raise UnsupportedResource(f"{filename}: no gen8->gen9 rule for '{ext or 'no extension'}'")
@@ -1069,17 +1145,63 @@ class ConversionResult:
         return self.action != "skipped" and not self.problems
 
 
+CONVERTIBLE = (".ytd", ".ymt", ".yld", ".ydd", ".yft")
+
+
+def _copy_passthrough(src: str, dst: str, rel: str) -> ConversionResult:
+    """Copy a file whose type has no conversion at all, keeping its timestamp.
+
+    CodeWalker and Alchemist copy these too, but CodeWalker stamps every copy
+    with a fresh date.  Keeping the source mtime means an unchanged file stays
+    visibly unchanged.
+    """
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(dst)) or ".", exist_ok=True)
+        shutil.copy2(src, dst)
+    except OSError as exc:
+        return ConversionResult(rel=rel, action="failed",
+                                src_size=os.path.getsize(src),
+                                note=f"cannot copy {dst}: {type(exc).__name__}: {exc}")
+    size = os.path.getsize(dst)
+    return ConversionResult(rel=rel, action="copied", src_size=size, dst_size=size,
+                            note="not a convertible type, copied unchanged")
+
+
+def _copy_fallback(dst: str, rel: str, raw: bytes, reason: str) -> ConversionResult:
+    """Copy a file that cannot be converted, unchanged, so the output is complete.
+
+    Some gen8 resources have no lossless upgrade (an empty mesh, a format the
+    reader refuses).  Skipping them leaves a folder that looks converted but is
+    missing files; the game then falls back to unrelated defaults.  Copying the
+    source keeps the set of files intact and says loudly why it was not rebuilt.
+    """
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(dst)) or ".", exist_ok=True)
+        with open(dst, "wb") as fh:
+            fh.write(raw)
+    except OSError as exc:
+        return ConversionResult(rel=rel, action="failed", src_size=len(raw),
+                                note=f"conversion failed ({reason}); cannot write {dst}: "
+                                     f"{type(exc).__name__}: {exc}")
+    return ConversionResult(rel=rel, action="copied", src_size=len(raw),
+                            dst_size=len(raw),
+                            note=f"conversion failed, source copied unchanged: {reason}")
+
+
 def convert_file(src: str, dst: str) -> ConversionResult:
     """Convert one file on disk.  Reads `src`, writes `dst` (parents created)."""
     rel = os.path.basename(src)
+    ext = os.path.splitext(src)[1].lower()
+    if ext not in CONVERTIBLE:
+        return _copy_passthrough(src, dst, rel)
     with open(src, "rb") as fh:
         raw = fh.read()
     try:
-        out, action = convert_bytes(raw, src)
+        out, action, note = convert_bytes(raw, src)
     except PlaceholderArchive as exc:
         return ConversionResult(rel=rel, action="skipped", src_size=len(raw), note=str(exc))
     except UnsupportedResource as exc:
-        return ConversionResult(rel=rel, action="skipped", src_size=len(raw), note=str(exc))
+        return _copy_fallback(dst, rel, raw, str(exc))
     if action == "converted":
         ext = os.path.splitext(src)[1].lower()
         if ext == ".ytd":
@@ -1101,7 +1223,7 @@ def convert_file(src: str, dst: str) -> ConversionResult:
                                 note=f"cannot write {dst}: "
                                      f"{type(exc).__name__}: {exc}")
     return ConversionResult(rel=rel, action=action, src_size=len(raw),
-                            dst_size=len(out), problems=problems)
+                            dst_size=len(out), problems=problems, note=note)
 
 
 def convert_tree(src: str, dst: str, *, dry_run: bool = False) -> list[ConversionResult]:
@@ -1116,25 +1238,35 @@ def convert_tree(src: str, dst: str, *, dry_run: bool = False) -> list[Conversio
     for root, _dirs, files in os.walk(src):
         for name in sorted(files):
             ext = os.path.splitext(name)[1].lower()
-            if ext not in (".ytd", ".ymt", ".yld", ".ydd", ".yft"):
-                continue
             full = os.path.join(root, name)
             rel = os.path.relpath(full, src)
             target = os.path.join(dst, rel)
             if dry_run:
+                if ext not in CONVERTIBLE:
+                    size = os.path.getsize(full)
+                    results.append(ConversionResult(
+                        rel=rel, action="copied", src_size=size, dst_size=size,
+                        note="not a convertible type, would copy unchanged"))
+                    continue
                 try:
                     with open(full, "rb") as fh:
                         raw = fh.read()
-                    _out, action = convert_bytes(raw, name)
+                    _out, action, note = convert_bytes(raw, name)
                     problems = []
-                except (PlaceholderArchive, UnsupportedResource) as exc:
+                except PlaceholderArchive as exc:
                     results.append(ConversionResult(rel=rel, action="skipped",
                                                     src_size=os.path.getsize(full),
                                                     note=str(exc)))
                     continue
+                except UnsupportedResource as exc:
+                    results.append(ConversionResult(rel=rel, action="copied",
+                                                    src_size=os.path.getsize(full),
+                                                    dst_size=os.path.getsize(full),
+                                                    note=f"would copy unchanged: {exc}"))
+                    continue
                 results.append(ConversionResult(rel=rel, action=action,
                                                 src_size=len(raw), dst_size=len(_out),
-                                                problems=problems))
+                                                problems=problems, note=note))
                 continue
-            results.append(convert_file(full, target))
+            results.append(dataclasses.replace(convert_file(full, target), rel=rel))
     return results

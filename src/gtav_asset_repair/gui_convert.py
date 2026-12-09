@@ -21,7 +21,7 @@ from . import gen8to9
 from .gui import Card, _font, _mono
 from .gui_pages import _human, _size_of
 
-SUPPORTED = (".ytd", ".ydd", ".yft", ".ymt", ".yld")
+SUPPORTED = gen8to9.CONVERTIBLE
 
 # RSC7 version a file already sitting in the gen9 layout carries. ``.ymt`` and
 # ``.yld`` use the same version in both layouts, so they are not filtered here:
@@ -332,7 +332,16 @@ class ConvertPage(tk.Frame):
                "note": "", "note_key": "", "problems": [], "failed": False}
         ext = os.path.splitext(path)[1].lower()
         if ext not in SUPPORTED:
-            row["note_key"] = "convert.skip.ext"
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                res = gen8to9.convert_file(path, dst)
+            except OSError as exc:
+                row["note"] = self.app.t("convert.need_writable").replace(
+                    "{path}", os.path.dirname(dst))
+                row["failed"] = True
+                return row
+            row.update(action=res.action, dst=res.dst_size, src=res.src_size,
+                       note_key="convert.copy.ext", failed=False)
             return row
         expected = _GEN9_VERSION.get(ext)
         if expected is not None and _rsc7_version(path) == expected:
@@ -357,6 +366,9 @@ class ConvertPage(tk.Frame):
         row.update(action=res.action, dst=res.dst_size, src=res.src_size,
                    note=res.note or "", problems=list(res.problems),
                    failed=res.action in ("skipped", "failed"))
+        if row["note"] == gen8to9.YFT_FILLED_NOTE:
+            row["note_key"] = gen8to9.YFT_FILLED_NOTE_KEY
+            row["note"] = ""
         return row
 
     # -- worker -> Tk thread ---------------------------------------------

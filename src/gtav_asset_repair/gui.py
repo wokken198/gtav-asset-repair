@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -75,6 +75,8 @@ LANG = {
         "convert.confirm_create": "The output folder does not exist:\n\n{path}\n\nWould you like to create it?",
         "convert.skip.gen9": "already gen9",
         "convert.skip.ext": "extension not supported",
+        "convert.copy.ext": "not a resource, copied as-is",
+        "convert.yft.filled": "geometry was missing; filled with the built-in base mesh",
         "convert.skip.read": "cannot be converted",
         "convert.error": "error: {err}",
         "convert.files": "Files",
@@ -324,6 +326,8 @@ LANG = {
         "convert.confirm_create": "输出文件夹不存在：\n\n{path}\n\n要创建吗？",
         "convert.skip.gen9": "已是 gen9",
         "convert.skip.ext": "扩展名不受支持",
+        "convert.copy.ext": "非资源文件，原样复制",
+        "convert.yft.filled": "几何体缺失，已用内置基础网格修复",
         "convert.skip.read": "无法转换",
         "convert.error": "错误：{err}",
         "convert.files": "文件",

@@ -58,8 +58,9 @@ class TestDispatch(unittest.TestCase):
     def test_ymt_and_yld_are_copied(self):
         for ext, version in ((".ymt", 2), (".yld", 8)):
             raw = rsc7(version)
-            out, action = gen8to9.convert_bytes(raw, "a" + ext)
+            out, action, note = gen8to9.convert_bytes(raw, "a" + ext)
             self.assertEqual(action, "copied")
+            self.assertEqual(note, "")
             self.assertEqual(out, raw)
 
     def test_passthrough_rejects_unknown_version(self):
@@ -111,11 +112,38 @@ class TestDispatch(unittest.TestCase):
 
     def test_stub_archive_only_gets_its_version(self):
         raw = rsc7(13, size=400)
-        out, action = gen8to9.convert_bytes(raw, "x+hi.ytd")
+        out, action, _note = gen8to9.convert_bytes(raw, "x+hi.ytd")
         self.assertEqual(action, "placeholder")
         self.assertEqual(len(out), len(raw))
         self.assertEqual(gen8to9.rsc7_version(out), 5)
         self.assertEqual(out[:4], b"RSC7")
+
+    def test_unconvertible_file_is_copied_unchanged(self):
+        """A resource with no lossless upgrade is copied, not dropped.
+
+        Leaving it out makes the output folder look finished but be missing
+        files; the game then swaps in unrelated defaults.  The copy is what
+        Alchemist's relaxed mode does with the same input.
+        """
+        src = os.path.join(TMP, "no_upgrade.yft")
+        dst = os.path.join(TMP, "no_upgrade_out.yft")
+        payload = rsc7(162)
+        with open(src, "wb") as fh:
+            fh.write(payload)
+        original = gen8to9.convert_bytes
+
+        def refuse(_raw, _name):
+            raise gen8to9.UnsupportedResource("no lossless upgrade")
+
+        gen8to9.convert_bytes = refuse
+        try:
+            result = gen8to9.convert_file(src, dst)
+        finally:
+            gen8to9.convert_bytes = original
+        self.assertEqual(result.action, "copied")
+        self.assertEqual(result.dst_size, len(payload))
+        self.assertIn("source copied unchanged", result.note)
+        self.assertEqual(read(dst), payload)
 
     def test_unknown_extension(self):
         with self.assertRaises(gen8to9.UnsupportedResource):
@@ -154,7 +182,7 @@ class TestPassthroughGroundTruth(unittest.TestCase):
             if not os.path.isfile(src):
                 continue
             raw = read(src)
-            out, action = gen8to9.convert_bytes(raw, name)
+            out, action, _note = gen8to9.convert_bytes(raw, name)
             self.assertEqual(action, "copied", name)
             self.assertEqual(out, read(os.path.join(PED9, name)), name)
 
@@ -171,7 +199,7 @@ class TestYddGroundTruth(unittest.TestCase):
     def test_beach_meshes_match_the_gen8_source(self):
         name = "a_f_y_beach_01.ydd"
         raw = read(os.path.join(PED8, name))
-        out, action = gen8to9.convert_bytes(raw, name)
+        out, action, _note = gen8to9.convert_bytes(raw, name)
         self.assertEqual(action, "converted")
         self.assertEqual(gen8to9.rsc7_version(out), gen8to9.GEN9_YDD_VERSION)
         self.assertEqual(gen8to9.readback_ydd_problems(raw, out), [])
@@ -187,7 +215,7 @@ class TestYddGroundTruth(unittest.TestCase):
         """
         name = "Kasumi.ydd"
         raw = read(os.path.join(PED_MOD8, name))
-        out, action = gen8to9.convert_bytes(raw, name)
+        out, action, _note = gen8to9.convert_bytes(raw, name)
         self.assertEqual(action, "converted")
         system = gen8to9._system_segment(out)
         self.assertEqual(system.count(struct.pack("<I", 0x4068C7F0)), 0)
@@ -203,15 +231,16 @@ class TestYftGroundTruth(unittest.TestCase):
 
     def test_sultan_fragment_has_no_readback_problems(self):
         raw = read(os.path.join(CAR8, "sultan.yft"))
-        out, action = gen8to9.convert_bytes(raw, "sultan.yft")
+        out, action, note = gen8to9.convert_bytes(raw, "sultan.yft")
         self.assertEqual(action, "converted")
+        self.assertEqual(note, "")
         self.assertEqual(gen8to9.rsc7_version(out), gen8to9.GEN9_YFT_VERSION)
         self.assertEqual(gen8to9.readback_yft_problems(raw, out), [])
 
     def test_fragment_carries_the_gen9_joints_table(self):
         """A legacy joints VFT inside a 171 file is the defect this pins down."""
         raw = read(os.path.join(CAR8, "sultan.yft"))
-        out = gen8to9.convert_yft(raw)
+        out, _note = gen8to9.convert_yft(raw)
         yft_api, _hashing = gen8to9._yft_modules()
         yft = yft_api.read_yft(out)
         joints = [obj for obj in gen8to9._walk_yft(yft)
@@ -235,16 +264,44 @@ class TestCli(unittest.TestCase):
         results = gen8to9.convert_tree(self.dir, self.out, dry_run=True)
         actions = {r.rel: r.action for r in results}
         self.assertEqual(actions["a.ymt"], "copied")
-        self.assertEqual(actions["b.ydd"], "skipped")
+        self.assertEqual(actions["b.ydd"], "copied")   # no upgrade -> would copy
         self.assertEqual(actions["c+hi.ytd"], "placeholder")
         self.assertFalse(os.path.exists(self.out))
 
-    def test_real_run_keeps_skipped_files_out_of_dst(self):
+    def test_real_run_keeps_unconvertible_files_by_copying(self):
+        """Every input resource ends up in the output: converted or copied."""
         results = gen8to9.convert_tree(self.dir, self.out)
         written = {r.rel for r in results if r.action != "skipped"}
-        self.assertEqual(written, {"a.ymt", "c+hi.ytd"})
-        self.assertTrue(os.path.isfile(os.path.join(self.out, "a.ymt")))
-        self.assertFalse(os.path.exists(os.path.join(self.out, "b.ydd")))
+        self.assertEqual(written, {"a.ymt", "b.ydd", "c+hi.ytd"})
+        with open(os.path.join(self.dir, "b.ydd"), "rb") as src:
+            source = src.read()
+        with open(os.path.join(self.out, "b.ydd"), "rb") as dst:
+            self.assertEqual(dst.read(), source)
+
+    def test_tree_copies_foreign_files_and_keeps_their_mtime(self):
+        """Non-resource files are copied too, with the source timestamp.
+
+        CodeWalker and Alchemist both copy them; CodeWalker gives every copy a
+        fresh date, which hides which files actually changed.
+        """
+        src = os.path.join(TMP, "foreign_tree")
+        dst = os.path.join(TMP, "foreign_out")
+        shutil.rmtree(src, ignore_errors=True)
+        shutil.rmtree(dst, ignore_errors=True)
+        os.makedirs(os.path.join(src, "sub"))
+        note = os.path.join(src, "sub", "notes.txt")
+        with open(note, "wb") as fh:
+            fh.write(b"hello")
+        old = 1_600_000_000
+        os.utime(note, (old, old))
+        results = gen8to9.convert_tree(src, dst)
+        row = {r.rel: r for r in results}[os.path.join("sub", "notes.txt")]
+        self.assertEqual(row.action, "copied")
+        self.assertEqual(row.note, "not a convertible type, copied unchanged")
+        with open(os.path.join(dst, "sub", "notes.txt"), "rb") as fh:
+            self.assertEqual(fh.read(), b"hello")
+        copied = os.path.join(dst, "sub", "notes.txt")
+        self.assertEqual(int(os.path.getmtime(copied)), old)
 
     def test_skipped_files_are_not_a_failure_exit(self):
         """A folder with undecodable resources must not fail the whole build."""
@@ -307,6 +364,47 @@ class TestRenderTargetTextures(unittest.TestCase):
             system.count(struct.pack("<I", gen8to9.GEN9_DESCRIPTOR_FLAGS | gen8to9.GEN9_RENDER_TARGET_BIT)),
             1,
         )
+
+
+class TestBaseMeshRepair(unittest.TestCase):
+    """An empty fragment mesh is repaired with the built-in retail base mesh.
+
+    Mod packs ship fragments whose mesh header survived but whose vertex
+    declaration did not (count and stride both zero).  fivefury rejects those;
+    the converter fills in the retail 25-vertex palette block instead of copying
+    a fragment that crashes the game.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        gen8to9._modules()
+
+    def test_builtin_base_mesh_is_the_retail_block(self):
+        base = gen8to9._base_ped_mesh.decode()
+        self.assertEqual(len(base.positions), 25)
+        self.assertEqual(len(base.normals), 25)
+        self.assertEqual(len(base.indices), 96)
+        self.assertEqual(base.vertex_stride, 44)
+        self.assertEqual(base.vertex_buffer_flags, gen8to9.GEN9_VERTEX_BUFFER_FLAGS)
+
+    def test_empty_mesh_is_filled_in(self):
+        from types import SimpleNamespace
+        mesh = SimpleNamespace(
+            positions=[], normals=[], tangents=[], texcoords=[], colours0=[],
+            colours1=[], blend_weights=[], blend_indices=[], bone_ids=[],
+            indices=[], vertex_stride=0, declaration_flags=0,
+            declaration_types=0, vertex_buffer_flags=0, render_mask=0, flags=0)
+        note = gen8to9._fill_base_meshes([mesh])
+        self.assertEqual(note, gen8to9.YFT_FILLED_NOTE)
+        self.assertEqual(len(mesh.positions), 25)
+        self.assertEqual(len(mesh.indices), 96)
+        self.assertEqual(mesh.vertex_buffer_flags, gen8to9.GEN9_VERTEX_BUFFER_FLAGS)
+
+    def test_populated_mesh_is_left_alone(self):
+        from types import SimpleNamespace
+        mesh = SimpleNamespace(positions=[object()], indices=[0, 0, 0])
+        self.assertEqual(gen8to9._fill_base_meshes([mesh]), "")
+        self.assertEqual(len(mesh.positions), 1)
 
 
 if __name__ == "__main__":

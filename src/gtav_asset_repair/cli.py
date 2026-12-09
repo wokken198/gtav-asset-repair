@@ -448,7 +448,7 @@ def cmd_gen8to9(args) -> int:
             with open(src, "rb") as fh:
                 raw = fh.read()
             try:
-                _out, action = g89.convert_bytes(raw, src)
+                _out, action, note = g89.convert_bytes(raw, src)
                 problems: list = []
             except (g89.PlaceholderArchive, g89.UnsupportedResource) as exc:
                 results = [g89.ConversionResult(rel=os.path.basename(src), action="skipped",
@@ -456,7 +456,7 @@ def cmd_gen8to9(args) -> int:
             else:
                 results = [g89.ConversionResult(rel=os.path.basename(src), action=action,
                                                 src_size=len(raw), dst_size=len(_out),
-                                                problems=problems)]
+                                                problems=problems, note=note)]
         else:
             results = [g89.convert_file(src, target)]
     else:
@@ -487,11 +487,21 @@ def cmd_gen8to9(args) -> int:
             for problem in item.problems:
                 say(f"  ! {problem}")
         elif item.action == "copied":
-            say(f"ok   {item.rel:32s} copied  {item.src_size} B (RSC7 version unchanged)")
+            if item.note and "conversion failed, source copied unchanged" in item.note:
+                reason = item.note.split(": ", 1)[-1]
+                detail = f"conversion failed, copied as-is: {reason}"
+            elif item.note and "not a convertible type" in item.note:
+                detail = "non-resource, copied as-is"
+            else:
+                detail = "RSC7 version unchanged"
+            say(f"ok   {item.rel:32s} copied  {item.src_size} B ({detail})")
         elif item.action == "placeholder":
             say(f"ok   {item.rel:32s} stub    {item.src_size} B (version byte only)")
         else:
-            say(f"ok   {item.rel:32s} gen9    {item.src_size} B -> {item.dst_size} B")
+            line = f"ok   {item.rel:32s} gen9    {item.src_size} B -> {item.dst_size} B"
+            if item.note:
+                line += f" ({item.note})"
+            say(line)
 
     skipped = counts.get("skipped", 0)
     failed = counts.get("failed", 0) + sum(1 for item in results if item.problems)
