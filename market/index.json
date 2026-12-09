@@ -56,6 +56,17 @@
       },
       "versions": [
         {
+          "version": "0.8.1",
+          "publishTimestamp": 1796819132911,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wokken198/gtav-asset-repair.git",
+            "commit": "c59626afecd8bcdd6b0ef3071b7947336bdbe4fa",
+            "path": "dsh-plugin"
+          },
+          "engines": {}
+        },
+        {
           "version": "0.8.0",
           "publishTimestamp": 1796276925216,
           "source": {
