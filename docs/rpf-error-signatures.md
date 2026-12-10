@@ -1,13 +1,13 @@
-# RPF / DLC 错误签名库（社区收集 + 本机实测）
+# RPF / DLC 错误签名库（社区收集 + 实测复现）
 
-用途：给"RPF 错误发现器"（检测器）提供规则来源。**A 节是社区资料，B 节是我们自己真机踩过的**；
+用途：给"RPF 错误发现器"（检测器）提供规则来源。**A 节是社区资料，B 节是实测复现过的**；
 C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把传说当规则。
 
 ## A. 社区常见错误
 
 | # | 现象 | 根因 | 等级 | 来源 |
 |---|---|---|---|---|
-| A1 | 装 addon 后直接崩 / `ERR_FIL_PACK_1` | 挂载 RPF 数量超过引擎上限；解法不止一种——Packfile Limit Adjuster（专调挂载数）、HeapAdjuster（堆内存）、gameconfig（池大小）、ResourceExtensions 等 asi 扩展组合 | 社区共识 | 5mods 教程、CrashMods、本机 ResourceExtensions.asi |
+| A1 | 装 addon 后直接崩 / `ERR_FIL_PACK_1` | 挂载 RPF 数量超过引擎上限；解法不止一种——Packfile Limit Adjuster（专调挂载数）、HeapAdjuster（堆内存）、gameconfig（池大小）、ResourceExtensions 等 asi 扩展组合 | 社区共识 | 5mods 教程、CrashMods、ResourceExtensions.asi 实测 |
 | A2 | `ERR_FIL_PACK_3` | 单个 dlc 接近 4 GiB（`ERR_FIL_PACK_3`）；超过要拆包 | 社区共识 | 5mods 教程（"DLC 接近 4GB"）、blancodagoat（4 GB/包上限，subPackCount 分包） |
 | A3 | 加载时 `ERR_SYS_INVALIDRESOURCE_5` | 资源以 **binary entry** 导入（没有 RSC7 头），不是 resource 条目 | ✅ 实测（blancodagoat 构建循环 v6/v8） | [blancodagoat](https://blancodagoat.dev/gtav-rage-formats/dlc-packs/) |
 | A4 | 进 addon 车崩溃 | `vehiclelayouts.meta` 缺布局数据 | 社区共识 | 5mods 教程 |
@@ -20,7 +20,7 @@ C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把�
 | A11 | 改 gameconfig 后崩溃 | gameconfig 版本与游戏 build 不符 / 改错 | 社区共识 | [Reddit r/GTAV_Mods](https://www.reddit.com/r/GTAV_Mods/comments/57incv/) |
 | A12 | 大量 DLC 内存崩溃 | 需要 Heap Adjuster / gameconfig 调池 | 社区共识 | Steam 讨论、HeapAdjuster |
 
-## B. 本机实测签名（2026-11/12）
+## B. 实测签名（2026-11/12）
 
 | # | 签名 | 后果 | 实测证据 |
 |---|---|---|---|
@@ -30,12 +30,12 @@ C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把�
 | B4 | OpenIV 写回 update.rpf 曾发生"整体重封装/defrag" → 全崩；正常逐条替换 OK | 崩溃/正常 | HANDOFF §11 记录；2026-12-10 22:26–23:14 混战 1 小时无问题 |
 | B5 | **gen8 的 yed 进 gen9**：VFT=0/旧值 → 空指针闪退 | 崩溃 | 2026-12-10 实测，修复后 1 小时验证通过 |
 | B6 | yed 的 VFT 必须填游戏实测值（gen9: dict `0x40700198`、expr `0x4074F320`），fivefury 的 GEN9 常量 `0x4068E748/0x406DAD90` 是错的 | 填错值同样崩 | 从原版 update.rpf 官方 yed 读出 |
-| B7 | RPF7 中 `stored_raw=0xFFFFFF` 的资源，头里 4 个散字节（`head[7]/[14]/[5]/[2]`）是真实长度；≥16 MiB 资源不可用 24 位字段 | 资源解出为空/截断 | openRAGE 源码 + 我们的 `rpf7.explain()` |
-| B8 | RPF 包 3.17 GB（接近 4 GiB 上限） | 超限 → `ERR_FIL_PACK_3` 类 | 本机 mods/update/update.rpf |
-| B9 | `content.xml` 的 `disabled="true"` **不崩**，只是条目不启用 | 无 | 用户实测（2026-12-10） |
-| B10 | `persistent` 场景规则（用户实测）：**替换类常驻 true，addon 类不常驻 false**；反了容易玩久崩/替换失效 | 玩久崩 | 用户实测；社区模板存在 addon 用 true 的变体 → 只能做提示 |
-| B11 | 纹理 mip 缺失 / `script_rt_*` 跳过 mip 重建：**非致命**，只影响外观 | 无 | 用户实测；`usage_flags` 渲染目标位丢失才是崩点（GEN8-TO-GEN9 §2） |
-| B12 | 卡钳位置异常 / 半辆车结构（VFT 降级）→ 视觉错误，进游戏一眼可见 | 不崩 | 用户：不该进检测器 |
+| B7 | RPF7 中 `stored_raw=0xFFFFFF` 的资源，头里 4 个散字节（`head[7]/[14]/[5]/[2]`）是真实长度；≥16 MiB 资源不可用 24 位字段 | 资源解出为空/截断 | openRAGE 源码 + 本项目 `rpf7.explain()` |
+| B8 | RPF 包 3.17 GB（接近 4 GiB 上限） | 超限 → `ERR_FIL_PACK_3` 类 | 实测：mods/update/update.rpf |
+| B9 | `content.xml` 的 `disabled="true"` **不崩**，只是条目不启用 | 无 | 实测（2026-12-10） |
+| B10 | `persistent` 场景规则（实测）：**替换类常驻 true，addon 类不常驻 false**；反了容易玩久崩/替换失效 | 玩久崩 | 实测；社区模板存在 addon 用 true 的变体 → 只能做提示 |
+| B11 | 纹理 mip 缺失 / `script_rt_*` 跳过 mip 重建：**非致命**，只影响外观 | 无 | 实测；`usage_flags` 渲染目标位丢失才是崩点（GEN8-TO-GEN9 §2） |
+| B12 | 卡钳位置异常 / 半辆车结构（VFT 降级）→ 视觉错误，进游戏一眼可见 | 不崩 | 取舍：不进检测器 |
 
 ## C. 检测器映射
 
@@ -71,6 +71,6 @@ C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把�
 - [gtahash: DLC load order](https://gtahash.com/guides/dlc-order)（三处一致性、order 语义、静默失败）
 - [Reddit r/GTAV_Mods: addon crash](https://www.reddit.com/r/GTAV_Mods/comments/57incv/)（gameconfig 与崩溃）
 - [moddingcommunity: Legacy→Enhanced](https://moddingcommunity.com/forums/topic/631334-latest-version-of-gta-5-enhanced-updated/page/2/)（代别不匹配崩溃）
-- 本机：HANDOFF §11/§12、yed_analysis、rpf7 explain、`docs/ped-ymt-rules.md`。
+- 参考：rpf7 explain、`docs/ped-ymt-rules.md` 等。
 
 > 证据等级：✅ 实测（附命令/字节）；🟡 社区共识/反编译；🔴 传说（教程互抄，未验证）。

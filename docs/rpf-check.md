@@ -19,7 +19,7 @@ play.bat rpf check "<包>" --deep                          # 不动 PATH 的跑�
 
 ## 判什么（规则表）
 
-设计原则（用户定的）：**只抓「会崩的」**。游戏能一眼看出来的视觉问题（卡钳错位、半辆车）不进检测器；
+设计原则：**只抓「会崩的」**。游戏能一眼看出来的视觉问题（卡钳错位、半辆车）不进检测器；
 纹理 mip 链、dlclist 引用缺失这类「只是没用/难看」的只要 INFO/WARN。
 
 | 级别 | 规则 | 含义 | 依据 |
@@ -46,7 +46,7 @@ CW「RPF Explorer 拖放」写坏资源后，典型形态是：裸数据（`PLAI
 | 包 | 结果 |
 |---|---|
 | `C:/Softs/GTA V/update/update.rpf`（官方） | `ok`（1 条 INFO：NG 加密，正确跳过） |
-| `C:/Softs/GTA V/mods/update/update.rpf`（我们的包，18:19 后） | `ok`（1401 条 INFO：嵌套加密 + 裸存储；0 ERROR；2 个 RSC7 yed deep 检查通过） |
+| `C:/Softs/GTA V/mods/update/update.rpf`（实际用包） | `ok`（1401 条 INFO：嵌套加密 + 裸存储；0 ERROR；2 个 RSC7 yed deep 检查通过） |
 
 ## 尚未做（下一步）
 
