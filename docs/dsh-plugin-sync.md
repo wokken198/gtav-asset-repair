@@ -81,7 +81,7 @@ what catches a half-synced tree:
 PYTHONPATH=dsh-plugin/vendor python -m gtav_asset_repair.cli ytd list <a gen9 ytd>   # 32 textures
 PYTHONPATH=dsh-plugin/vendor python -m gtav_asset_repair.cli ped check <41-ped folder>  # 41/41 ok
 PYTHONPATH=dsh-plugin/vendor python -m gtav_asset_repair.cli mips check <a .dds>    # rows, not 0
-PYTHONPATH=dsh-plugin/vendor python -m unittest discover -s tests -q                # 145 tests OK
+PYTHONPATH=dsh-plugin/vendor python -m unittest discover -s tests -q                # 146 tests OK
 ```
 
 `ytd list` is the one that proves the `.pyd` loads outside the packaged `.exe`;

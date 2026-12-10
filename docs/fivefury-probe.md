@@ -428,5 +428,5 @@ Current baselines, runnable from a checkout:
 
 ```bash
 PYTHONPATH=src python -m gtav_asset_repair.cli ped check <41-vanilla-folder>   # 41/41 ok
-PYTHONPATH=src python -m unittest discover -s tests -q                        # 145 tests OK
+PYTHONPATH=src python -m unittest discover -s tests -q                        # 146 tests OK
 ```

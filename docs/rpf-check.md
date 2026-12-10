@@ -1,8 +1,7 @@
 # rpf check —— RPF 只读审计（cwdetect 第一版）
 
 > 版本：2026-12-11（0.8.8 发布版；`src/gtav_asset_repair/rpf_audit.py` + `cli.py: cmd_rpf_check`
-> + GUI `gui_pages.py: RpfDiagPage`）。状态：CLI 与 GUI 都可用、145 个测试全过；还剩
-> 「遍历目录 + hashes.txt 比对」（见 HANDOFF 待办）。
+> + GUI `gui_pages.py: RpfDiagPage`）。状态：CLI 与 GUI 都可用、146 个测试全过。
 
 ## 用法
 
@@ -48,8 +47,3 @@ CW「RPF Explorer 拖放」写坏资源后，典型形态是：裸数据（`PLAI
 | `C:/Softs/GTA V/update/update.rpf`（官方） | `ok`（1 条 INFO：NG 加密，正确跳过） |
 | `C:/Softs/GTA V/mods/update/update.rpf`（实际用包） | `ok`（1401 条 INFO：嵌套加密 + 裸存储；0 ERROR；2 个 RSC7 yed deep 检查通过） |
 
-## 尚未做（下一步）
-
-- 目录遍历（`--all` 扫 mods\update + 所有 dlcpacks，替代 OpenIV 手点）；
-- 导出哈希清单（`hashes.txt`）并与 OpenIV 的清单比对（「缺失率越少越好」的量化）；
-- 裸存储 yed 的 deep 检查（现在跳过，只报 INFO）。
