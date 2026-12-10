@@ -5,9 +5,10 @@
 
 The pipeline is export -> resize (texconv) -> pack.  gen9 dictionaries are read and
 written through the vendored fivefury backend, which keeps every header field; gen8
-dictionaries still go through CodeWalker because fivefury's legacy writer drops the
-texture VFT.  Every texture is decided before anything is written, so the plan can
-be inspected without touching the archive.
+dictionaries round-trip through the same backend (ytd_write keeps the four legacy
+header fields fivefury drops), so no external tool is involved.  Every texture is
+decided before anything is written, so the plan can be inspected without touching
+the archive.
 """
 from __future__ import annotations
 
@@ -498,11 +499,9 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
         raise ValueError("%s has RSC7 version %s - not a texture dictionary" % (os.path.basename(ytd_path), version))
     # gen8 dictionaries now round-trip through fivefury as well (patch #2 in
     # ytd_write.py keeps the four legacy header fields fivefury drops), so the
-    # CodeWalker path is only used when explicitly forced with
-    # GTA_LITE_LEGACY_CW=1.  Keep it as an escape hatch: the legacy stride
-    # field is preserved on an unchanged geometry but recomputed when lite
-    # shrinks a texture, and that case has no in-game verification yet.
-    legacy = False  # the CodeWalker write path is gone (2026-11-25)
+    # external export/pack path was removed on 2026-11-25 and the legacy flag is
+    # kept only as a guard: any caller that sets it gets a clear error below.
+    legacy = False  # the external write path was removed (2026-11-25)
 
     if out_path:
         final = os.path.abspath(out_path)
@@ -519,7 +518,7 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
     os.makedirs(png_dir, exist_ok=True)
     try:
         if legacy:
-            raise RuntimeError("the CodeWalker export path was removed; legacy archives are read natively")
+            raise RuntimeError("the external export path was removed; legacy archives are read natively")
             entries = read_entries(xml)
             dictionary = raw = None
         else:
@@ -549,10 +548,10 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
             progress(total, total, "writing %s" % os.path.basename(final))
         if legacy:
             write_entries(xml, steps)
-            raise RuntimeError("the CodeWalker pack path was removed; legacy archives are written by ytd_write")
+            raise RuntimeError("the external pack path was removed; legacy archives are written by ytd_write")
         else:
             pack_native(dictionary, raw, folder, built, [step.entry.name for step in changed])
-        check = ytdmod.inspect([built], core_dir=core_dir, legacy=legacy)
+        check = ytdmod.inspect([built], legacy=legacy)
         if check and check[0].error:
             raise RuntimeError("written archive cannot be read back: %s" % check[0].error)
         if check and len(check[0].textures) != len(entries):
@@ -581,11 +580,9 @@ def fix_mips(ytd_path: str, out_path: str = "", core_dir: str = "", texconv: str
         raise ValueError("%s has RSC7 version %s - not a texture dictionary" % (os.path.basename(ytd_path), version))
     # gen8 dictionaries now round-trip through fivefury as well (patch #2 in
     # ytd_write.py keeps the four legacy header fields fivefury drops), so the
-    # CodeWalker path is only used when explicitly forced with
-    # GTA_LITE_LEGACY_CW=1.  Keep it as an escape hatch: the legacy stride
-    # field is preserved on an unchanged geometry but recomputed when lite
-    # shrinks a texture, and that case has no in-game verification yet.
-    legacy = False  # the CodeWalker write path is gone (2026-11-25)
+    # external export/pack path was removed on 2026-11-25 and the legacy flag is
+    # kept only as a guard: any caller that sets it gets a clear error below.
+    legacy = False  # the external write path was removed (2026-11-25)
 
     if out_path:
         final = os.path.abspath(out_path)
@@ -600,7 +597,7 @@ def fix_mips(ytd_path: str, out_path: str = "", core_dir: str = "", texconv: str
     os.makedirs(folder, exist_ok=True)
     try:
         if legacy:
-            raise RuntimeError("the CodeWalker export path was removed; legacy archives are read natively")
+            raise RuntimeError("the external export path was removed; legacy archives are read natively")
             entries = read_entries(xml)
             dictionary = raw = None
         else:
@@ -653,10 +650,10 @@ def fix_mips(ytd_path: str, out_path: str = "", core_dir: str = "", texconv: str
         if progress:
             progress(total, total, "writing %s" % os.path.basename(final))
         if legacy:
-            raise RuntimeError("the CodeWalker pack path was removed; legacy archives are written by ytd_write")
+            raise RuntimeError("the external pack path was removed; legacy archives are written by ytd_write")
         else:
             pack_native(dictionary, raw, folder, built, [entry.name for entry, _need in fixed])
-        check = ytdmod.inspect([built], core_dir=core_dir, legacy=legacy)
+        check = ytdmod.inspect([built], legacy=legacy)
         if check and check[0].error:
             raise RuntimeError("written archive cannot be read back: %s" % check[0].error)
         _publish(final, built)

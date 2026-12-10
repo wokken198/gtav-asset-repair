@@ -167,8 +167,14 @@ def payload_bytes(data, entry):
     return raw
 
 
-def rebuild_bytes(data, recursive=True, depth=0):
-    """Return (new_bytes, stats).  Entry order and directory ranges are preserved."""
+def rebuild_bytes(data, recursive=True, depth=0, replacements=None):
+    """Return (new_bytes, stats).  Entry order and directory ranges are preserved.
+
+    ``replacements`` maps a lowercased entry name to ``(payload, kind)`` and swaps
+    that entry's content while everything else is carried over unchanged: ``file``
+    payloads are plain bytes (compressed like the entry's source storage), ``res``
+    payloads are the complete RSC7 payload the caller wants stored.
+    """
     encryption, entries = parse(data)
     if not entries or entries[0]["kind"] != "dir":
         raise Rpf7Error("archive has no root directory entry")
@@ -243,7 +249,22 @@ def rebuild_bytes(data, recursive=True, depth=0):
             toc += struct.pack("<HHIII", entry["name_off"], 0, DIR_MARK,
                                entry["index"], entry["count"])
             continue
-        if "_rebuilt" in entry:
+        replaced = replacements.get(entry["name"].lower()) if replacements else None
+        if replaced is not None:
+            plain, kind = replaced
+            rebuilt_children += 1
+            if kind == "file":
+                # Same storage decision as a rebuilt child archive: keep the
+                # source's choice so stored != 0 still means "deflated".
+                if entry["stored"] == 0:
+                    blob = plain
+                else:
+                    packed_bytes = zlib.compress(plain, 9)[2:-4]
+                    blob = packed_bytes if len(packed_bytes) <= 0xFFFFFF else plain
+            else:
+                # res: payload is the complete RSC7 blob, header included.
+                blob = plain
+        elif "_rebuilt" in entry:
             plain = entry["_rebuilt"]
             rebuilt_children += 1
             # Keep the storage choice the source made.  The game decides "is this
@@ -275,6 +296,11 @@ def rebuild_bytes(data, recursive=True, depth=0):
             else:
                 stored = entry["stored"]
                 size = entry["size"]
+            if block > 0xFFFFFF or stored > 0xFFFFFF:
+                raise Rpf7Error(
+                    "entry %r needs 24-bit RPF7 fields (block=%d, stored=%d); "
+                    "an archive this large cannot be written as RPF7"
+                    % (entry["name"], block, stored))
             packed = (entry["name_off"] & 0xFFFF) | ((stored & 0xFFFFFF) << 16) | ((block & 0xFFFFFF) << 40)
             toc += struct.pack("<QII", packed, size, entry.get("enc", 0))
         else:
@@ -283,6 +309,11 @@ def rebuild_bytes(data, recursive=True, depth=0):
             # this many bytes and decompresses nothing.  Saturated 0xFFFFFF means
             # "the length is in the RSC7 header" (handled by stored_bytes).
             size24 = 0xFFFFFF if len(blob) >= 0xFFFFFF else len(blob)
+            if block > 0x7FFFFF:
+                raise Rpf7Error(
+                    "entry %r needs a 23-bit res block field (block=%d); "
+                    "an archive this large cannot be written as RPF7"
+                    % (entry["name"], block))
             size_bytes = size24.to_bytes(3, "little")
             packed = struct.pack("<H", entry["name_off"])
             packed += size_bytes
@@ -302,6 +333,47 @@ def rebuild_bytes(data, recursive=True, depth=0):
              "names": len(names), "children_rebuilt": rebuilt_children,
              "locked_children": locked_children}
     return bytes(out), stats
+
+
+def replace_bytes(data, path, payload):
+    """Return (new_bytes, stats) with one entry's content replaced by ``payload``.
+
+    ``path`` is the entry path relative to the archive root, '/'-separated and
+    case-insensitive.  ``payload`` is the new content: plain bytes for a ``file``
+    entry, or the complete RSC7 payload for a ``res`` entry (the caller builds the
+    header; nothing is reconstructed here).
+
+    Everything except the target entry is carried over by the same append-only
+    layout as ``rebuild_bytes``.  Nested archives are rebuilt one level at a time
+    (only the target's parent sub-archive), never recursively in the defrag sense.
+    """
+    _, entries = parse(data)
+    if not entries or entries[0]["kind"] != "dir":
+        raise Rpf7Error("archive has no root directory entry")
+    target = path.replace("\\", "/")
+    items = walk(entries)
+    for full, entry in items:
+        if full.lower() == target.lower():
+            if entry["kind"] == "dir":
+                raise Rpf7Error("%r is a directory, not a file entry" % path)
+            return rebuild_bytes(data, recursive=False,
+                                 replacements={entry["name"].lower(): (payload, entry["kind"])})
+    parts = target.split("/")
+    for cut in range(len(parts) - 1, 0, -1):
+        prefix = "/".join(parts[:cut])
+        for full, entry in items:
+            if (full.lower() == prefix.lower() and entry["kind"] == "file"
+                    and entry["name"].lower().endswith(".rpf")):
+                try:
+                    inner = payload_bytes(data, entry)
+                except (Rpf7Error, EncryptedEntry, zlib.error) as exc:
+                    raise Rpf7Error("cannot open nested archive %r: %s" % (prefix, exc))
+                if inner[:4] != RPF7_HEAD:
+                    raise Rpf7Error("%r is not a nested RPF archive" % prefix)
+                new_inner, _ = replace_bytes(inner, "/".join(parts[cut:]), payload)
+                return rebuild_bytes(data, recursive=False,
+                                     replacements={entry["name"].lower(): (new_inner, "file")})
+    raise Rpf7Error("no entry %r in the archive" % path)
 
 
 def verify(original, rebuilt):

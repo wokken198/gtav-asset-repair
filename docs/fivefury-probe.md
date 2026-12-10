@@ -404,8 +404,8 @@ for 41 dictionaries to 0.68 s with 4 workers.
 - **Legacy `stride` on scaled textures.** The source stores a quarter of the
   value fivefury computes, and it is only echoed back when width/height/format
   are unchanged — so a scaled legacy texture is exactly the case where the new
-  value reaches the game. That path has no in-game verification yet; the
-  `GTA_LITE_LEGACY_CW` escape hatch keeps CodeWalker available for it.
+  value reaches the game. That path has no in-game verification yet; the old
+  CodeWalker escape hatch was removed on 2026-11-25, so it is now unsupported.
 - **`compInfos` surplus rows.** A ymt declaring more drawables than the ydd
   ships is ignored by the engine (verified in game), but `ped check` still
   reports it and `ped fix` trims it. See `ped-ymt-rules.md` invariant ④.
@@ -428,5 +428,5 @@ Current baselines, runnable from a checkout:
 
 ```bash
 PYTHONPATH=src python -m gtav_asset_repair.cli ped check <41-vanilla-folder>   # 41/41 ok
-PYTHONPATH=src python -m unittest discover -s tests -q                        # 105 tests OK
+PYTHONPATH=src python -m unittest discover -s tests -q                        # 145 tests OK
 ```

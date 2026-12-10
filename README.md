@@ -14,7 +14,7 @@
 ![python](https://img.shields.io/badge/python-3.11%2B-3776ab?logo=python&logoColor=white)
 ![lang](https://img.shields.io/badge/lang-English-1f6feb)
 
-**Enhanced & Legacy** workbench for GTA V. Six pages, all running on bundled readers: convert Legacy
+**Enhanced & Legacy** workbench for GTA V. Seven pages, all running on bundled readers: convert Legacy
 `.ytd` / `.ydd` / `.yft` into the gen9 layout, generate badge normal maps, shrink texture dictionaries,
 fill short mip chains, audit `.ymt` ↔ `.ydd` pairs, and defrag `.rpf` archives. Desktop app, CLI, and a
 DeepSeek Harness bundle. No CodeWalker, no external converter, no external texture tool.
@@ -25,6 +25,7 @@ run `gtav-asset-repair.exe`. No Python needed, `texconv.exe` is bundled.
 Jump to: [Convert Gen8→9](#1-convert-gen89) ·
 [Normal maps](#2-normal-maps-dds) · [Texture compression](#3-texture-compression-ytd) ·
 [Mip check](#4-mip-check-ytddds) · [Ped repair](#5-ped-repair-ymt) · [Defrag](#6-defrag-rpf) ·
+[RPF diagnosis](#7-rpf-diagnosis) ·
 [Install](#install) · [Quick start](#quick-start) · [CLI](#cli) · [Safety](#safety-rules) ·
 [Limits](#known-limits) · [中文](#中文简介)
 
@@ -32,16 +33,17 @@ Jump to: [Convert Gen8→9](#1-convert-gen89) ·
 
 | page | job |
 |---|---|
-| **Convert Gen8→9** | rebuild Legacy `.ytd` / `.ydd` / `.yft` in the gen9 layout, copy `.ymt` / `.yld` unchanged |
+| **Convert Gen8→9** | rebuild Legacy `.ytd` / `.ydd` / `.yft` in the gen9 layout, copy `.ymt` / `.yld` unchanged, raise `.yed` to the gen9 vtables |
 | **Normal maps (DDS)** | badge diffuse → tangent-space normal map, with strength / blur / alpha weight |
 | **Textures (YTD)** | shrink the textures inside a `.ytd`, keep the source |
 | **Mip check (YTD/DDS)** | report short mip chains, then rebuild the archive with full ones |
-| **Ped repair (YMT)** | check `.ymt` against its `.ydd`, correct the drift |
+| **Ped repair (YMT)** | check `.ymt` against its `.ydd`, correct the drift; select a ped for its details and shoe hash |
 | **Defrag (RPF)** | rewrite an `.rpf` so its payload is contiguous again, reclaiming the space left by replaced files |
+| **RPF diagnosis** | read-only crash scan of `.rpf` archives: wrong/missing RSC7 headers, broken streams, oversize entries, deep YED tables |
 
 ### 1. Convert Gen8→9
 
-Rebuild Legacy `.ytd` / `.ydd` / `.yft` in the gen9 layout; copy `.ymt` / `.yld` unchanged.
+Rebuild Legacy `.ytd` / `.ydd` / `.yft` in the gen9 layout; copy `.ymt` / `.yld` unchanged; raise `.yed` expression dictionaries to the gen9 vtables.
 
 ![the Gen8 to Gen9 page after a 69-file run: 15 converted, 7 copied, 47 already gen9](docs/images/app-convert.png)
 
@@ -78,6 +80,13 @@ do. If a pack comes from a third-party tool and misbehaves after conversion, the
 Enhanced, 13 = Legacy), so a mixed pack stays mixed: no silent upgrade, no re-save into the wrong
 generation. `gen8to9` is the explicit step that upgrades one, and anything it cannot decode is reported
 as a skip with the original error text rather than written half-converted.
+
+**Expression dictionaries (`.yed`).** A gen8 `.yed` shares its data layout with gen9; the only
+incompatible parts are the two vtable pointers the engine loads (gen8 `0x40573560` / `0x405A3558`,
+gen9 `0x40700198` / `0x4074F320`). A gen9 engine dereferences the gen8 ones and crashes, so the
+converter raises them and rebuilds the RSC7 container around the untouched data page; files that
+already carry the gen9 addresses are copied through. A four-expression dictionary converts in well
+under a second. Files the converter accepts: `.ytd`, `.ydd`, `.yft`, `.ymt`, `.yld` and `.yed`.
 
 ### 2. Normal maps (DDS)
 
@@ -157,6 +166,18 @@ produces an archive the game no longer recognises (measured: two scaleform child
 of their size while still parsing). The report says how many children were left as-is. `rpf defrag
 --dry-run` on the CLI tells you what it would reclaim without writing anything.
 
+### 7. RPF diagnosis
+
+Read-only scan of `.rpf` archives for the byte patterns a crash leaves behind.
+
+A crash caused by a damaged resource never prints a useful name: the game simply dies. This page reads
+the archive directory and reports, per entry, what can be proven from the bytes — a resource entry
+without an RSC7 header (the signature of a CodeWalker write), a compression stream that does not
+decompress, an entry whose payload runs past the archive (the ≥16 MiB header quirk), an encrypted
+directory (reported, then skipped: it is a legitimate format the tool cannot decode), and with
+`Deep scan` the YED expression tables. Archives with nothing wrong print a single `OK` line; the
+corner summary stays numeric. Nothing is written; a run can only tell you where the damage is.
+
 ## Install
 
 **Windows, no Python:** download the `gtav-asset-repair-*.zip` from the
@@ -193,9 +214,10 @@ The footer link and the note in the corner are there because step 5 is not optio
 
 ## CLI
 
-Ten subcommands. Six of them accept `--json` — `audit`, `ytd list`, `lite`, `mips check`,
-`ped check` and `gen8to9` (`--json` alone prints to stdout, `--json path` writes a file;
-`ped check --json` takes a path only). `--work` and the exit-code convention are the same everywhere:
+Eleven subcommands. Seven of them accept `--json` — `audit`, `ytd list`, `lite`, `mips check`,
+`ped check`, `gen8to9` and `rpf check` (`--json` alone prints to stdout, `--json path` writes a
+file; `ped check --json` takes a path only). `--work` and the exit-code convention are the same
+everywhere:
 
 | command | what it does |
 |---|---|
@@ -208,7 +230,9 @@ Ten subcommands. Six of them accept `--json` — `audit`, `ytd list`, `lite`, `m
 | `gtav-asset-repair lite` | shrink the textures inside `.ytd` files (cap / tier / agg) |
 | `gtav-asset-repair ped check\|fix` | audit or repair `.ymt` ↔ `.ydd` pairs, keeping a `.bak` |
 | `gtav-asset-repair rpf defrag` | rebuild an `.rpf` contiguously; `--dry-run` reports what it would reclaim |
-| `gtav-asset-repair gen8to9` | upgrade a Legacy folder to Enhanced: `.ytd` re-headered, `.ydd` and `.yft` rebuilt for gen9, `.ymt`/`.yld` copied |
+| `gtav-asset-repair rpf check` | read-only crash scan of `.rpf` archives (`--deep` reads the YED tables) |
+| `gtav-asset-repair gen8to9` | upgrade a Legacy folder to Enhanced: `.ytd` re-headered, `.ydd` and `.yft` rebuilt for gen9, `.ymt`/`.yld` copied, `.yed` vtables raised |
+| `gtav-asset-repair yed check\|fix` | print a `.yed`'s version/VFTs, or raise its gen8 vtables to the gen9 pair |
 
 ```bash
 # normal map next to the source (strength defaults to 2.0)
@@ -278,7 +302,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v     # 105 tests
+python -m unittest discover -s tests -v     # 145 tests
 powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1   # exe + portable zip
 ```
 
@@ -360,19 +384,20 @@ MIT for the code. Game-derived assets are not covered and are not shipped here.
 ![lang](https://img.shields.io/badge/lang-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-e04a4a)
 ## 中文简介
 
-**gtav-asset-repair** 是一个面向 **GTA V（增强版 gen9 / 旧版 gen8）** 的资源处理台，六个页面全部
+**gtav-asset-repair** 是一个面向 **GTA V（增强版 gen9 / 旧版 gen8）** 的资源处理台，七个页面全部
 自带读取器：**把旧版 `.ytd` / `.ydd` / `.yft` 转成 gen9 布局**、生成 Badge 法线、压缩贴图字典、
-补齐 MIP 链、校验 `.ymt` 与 `.ydd`、整理 RPF。桌面版和命令行都有，不依赖 CodeWalker、
-不依赖任何外部转换工具。
+补齐 MIP 链、校验 `.ymt` 与 `.ydd`、整理 RPF、只读诊断 RPF 崩溃。桌面版和命令行都有，不依赖
+CodeWalker、不依赖任何外部转换工具。
 
 | 页面 | 干什么 |
 |---|---|
-| **Gen8→Gen9 转换** | 旧版 `.ytd` / `.ydd` / `.yft` 按 gen9 结构重建，`.ymt` / `.yld` 原样复制 |
+| **Gen8→Gen9 转换** | 旧版 `.ytd` / `.ydd` / `.yft` 按 gen9 结构重建，`.ymt` / `.yld` 原样复制，`.yed` 换成 gen9 虚表 |
 | **法线生成（DDS）** | Badge 漫反射图生成切空间法线图，强度 / 模糊 / alpha 权重可调 |
 | **纹理压缩（YTD）** | 缩小 `.ytd` 里的贴图，原文件保留 |
 | **MIP 检查（YTD/DDS）** | 找出缺级贴图，补齐整条链 |
-| **Ped 修复（YMT）** | 核对 `.ymt` 与 `.ydd`，修掉参数漂移 |
+| **Ped 修复（YMT）** | 核对 `.ymt` 与 `.ydd`，修掉参数漂移；点选看详情、写鞋声 |
 | **Defrag（RPF）** | 重排 `.rpf`，把替换文件留下的空洞还回来 |
+| **RPF 诊断** | 只读扫描 `.rpf`：缺/错 RSC7 头、坏压缩流、越界条目，深度查 YED 表 |
 
 ### 1. Gen8→Gen9 转换
 
@@ -401,6 +426,12 @@ GTAV 自带 gen9 样本做整文件比对），以及**不写目标格式没定�
 **两个世代一批处理。** 每个归档按自己的 RSC7 版本读写（5 = 增强版，13 = 旧版），混装的一批
 出来还是混装的：不会静默升级，也不会把旧文件写进错误的世代。转换是显式的一步；解不出来的文件
 记为跳过并附原始报错，不会写出半成品。
+
+**表情字典（`.yed`）。** gen8 与 gen9 的 `.yed` 数据布局相同，唯一不兼容的是引擎加载的两个虚表
+地址（gen8 是 `0x40573560` / `0x405A3558`，gen9 是 `0x40700198` / `0x4074F320`）。gen9 引擎会
+解引用 gen8 的地址并崩溃，所以转换把它们改成 gen9 值、围绕未改动的数据页重建 RSC7 容器；已经带
+gen9 地址的文件原样复制。一本 4 个表达式的字典不到一秒就能转完。支持的文件：`.ytd`、`.ydd`、
+`.yft`、`.ymt`、`.yld`、`.yed`。
 
 ### 2. 法线生成（DDS）
 
@@ -440,6 +471,15 @@ Blender 里改了组件却忘了变化文件——GTAV 就会出现部件错位�
 重新连续排列、重写目录表，把空间还回来。子归档只有在内部每条都能读出时才重建；带加密条目的子树
 按原字节搬进新容器——重写混合树会产出 GTAV 认不出的归档（实测两个 scaleform 子包分别掉了 23% 和 49%
 的体积，却仍能解析）。报告会说明有几个子包保持原样。
+
+### 7. RPF 诊断
+
+只读扫描 `.rpf`，找出会让游戏崩溃的字节形态。
+
+被损坏资源触发的崩溃从不给你文件名：游戏就是直接死。这页读取归档目录，逐条报告从字节里能证明
+的问题：资源条目缺 RSC7 头（CodeWalker 写入的典型签名）、压缩流解不开、条目载荷越过归档末尾
+（≥16 MiB 头的散字节坑）、加密目录（报告后跳过，那是合法格式但工具解不了），深度扫描还会读
+YED 表达式表。没有问题的包只打一行 `OK`，右下角汇总保持原计数格式。全程只读，不写文件。
 
 ## 安装
 

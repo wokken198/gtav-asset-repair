@@ -5,8 +5,8 @@
 
 Both pages share one idea: pick files on the left, read what is inside on the
 right.  Reading a dictionary runs on worker threads so the UI stays responsive.
-The only step that still needs CodeWalker is repacking an .rpf, because that is
-what makes the freed space reach disk.
+Repacking an .rpf runs on the pure-Python RPF7 writer, so no external tool is
+involved.
 """
 
 import os
@@ -22,8 +22,29 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog
 
 from . import dds as ddsmod
-from . import gen8to9, lite, rpf, settings, ytd as ytdmod
+from . import gen8to9, lite, ped_detail, rpf, rpf7, rpf_audit, settings, shoe_audio, ytd as ytdmod
 from .gui import Card, FileList, HelpDot, _font, _mono
+
+# GUI shoe targets, in the order the combobox shows them. ``None`` = leave the
+# file alone. Hashes are the CodeWalker/Siprus enum values (shoe_audio.SHOE_TYPES).
+SHOE_CHOICES = [
+    ("ped.shoe.keep", None),
+    ("ped.shoe.default", 0x7735E17F),      # shoe_heels: the addon default we measured
+    ("ped.shoe.barefoot", 0x571BA0CC),     # shoe_barefoot
+    ("ped.shoe.flipflops", 0x7ACB75CC),    # shoe_flip_flops
+    ("ped.shoe.trainers", 0xC6396A50),     # shoe_trainers
+    ("ped.shoe.highheels", 0xEA2B54C0),    # shoe_high_heels
+    ("ped.shoe.boots", 0x3D857DBD),        # shoe_heavy_boots
+]
+
+
+def _size(n: int) -> str:
+    if n >= 1 << 20:
+        return "%.1f MB" % (n / float(1 << 20))
+    if n >= 1 << 10:
+        return "%.0f KB" % (n / float(1 << 10))
+    return "%d B" % n
+
 
 SUFFIX_TEX = (".dds", ".ytd")
 SUFFIX_YTD = (".ytd",)
@@ -843,7 +864,6 @@ class MipsPage(_Page):
         if not picked:
             self.state.configure(text=self.app.t("mips.pick"))
             return
-        core = ""
         texconv = self.app.texconv
         files = list(picked.items())
 
@@ -855,7 +875,7 @@ class MipsPage(_Page):
                     break
                 self.log("fixing %s (%d texture(s))" % (os.path.basename(path), len(names)))
                 out, report = lite.fix_mips(
-                    path, core_dir=core, texconv=texconv,
+                    path, texconv=texconv,
                     progress=lambda done, total, *_rest: self.tick(
                         index - 1 + done / float(max(1, total)), len(files)),
                     only=names, inplace=True)
@@ -931,8 +951,6 @@ class YtdPage(_Page):
 
         # CodeWalker is not used anywhere any more: compression, MIP repair, PED
         # repair, audit and RPF defrag all run on the vendored fivefury + rpf7 code.
-        self.cw_var = tk.StringVar(value="")
-
         self.report_card = Card(self.right, app, "report")
         self.report_card.pack(fill="both", expand=True, pady=(10, 0))
         self.text = tk.Text(self.report_card.body, bg=app.c("inset"), fg=app.c("dim"),
@@ -970,12 +988,8 @@ class YtdPage(_Page):
         app._button(self.btnrow, app.t("ytd.add_dir"), self._add_folder, fixed=128).pack(side="right")
         app._button(self.btnrow, app.t("ytd.add"), self._add_files, primary=True, fixed=128).pack(side="right", padx=(0, 6))
 
-        self._sync_cw()
-
-    # -- code walker -----------------------------------------------------
-    def _sync_cw(self):
-        """Kept as a no-op: CodeWalker is no longer part of any code path."""
-        self.app.core_dir = ""
+    # -- legacy banner ---------------------------------------------------
+    def _sync_legacy_banner(self):
         # retranslate() ends up here on every language switch, so the legacy banner
         # has to follow the table instead of staying in the language it was packed in.
         self.bad.configure(text=self.app.t("ytd.legacy"))
@@ -1045,7 +1059,7 @@ class YtdPage(_Page):
 
     def _params(self):
         mode, cap = self.panel.value()
-        return mode, cap, self.app.core_dir, self.app.texconv
+        return mode, cap, "", self.app.texconv
 
     def plan(self):
         if self.busy:
@@ -1142,7 +1156,7 @@ class YtdPage(_Page):
                 name = os.path.basename(path)
                 try:
                     size_before = os.path.getsize(path)
-                    out, report = lite.make_lite(path, mode=mode, cap=cap, core_dir=core,
+                    out, report = lite.make_lite(path, mode=mode, cap=cap,
                                                  texconv=texconv, inplace=True)
                     if not out:
                         skipped += 1
@@ -1225,7 +1239,7 @@ class YtdPage(_Page):
     def retranslate(self):
         super().retranslate()
         self.panel.retranslate()
-        self._sync_cw()
+        self._sync_legacy_banner()
         # The summary is built once when a job finishes; rebuild it so switching
         # language does not leave the old table's wording behind.
         if getattr(self, "_last_compress", None) is not None:
@@ -1269,6 +1283,29 @@ class PedPage(_Page):
                         highlightbackground=app.c("stroke"), highlightthickness=1)
         wrap.pack(fill="both", expand=True)
         app.style_widget(wrap, "inset")
+        self.detail_title = tk.Label(self.report_card.body, text=app.t("ped.detail"),
+                                     bg=app.c("card"), fg=app.c("dim"), font=_font(9),
+                                     anchor="w")
+        self.detail_title.pack(fill="x", pady=(8, 0))
+        app.style_widget(self.detail_title, "card", "dim")
+        dwrap = tk.Frame(self.report_card.body, bg=app.c("inset"),
+                         highlightbackground=app.c("stroke"), highlightthickness=1)
+        dwrap.pack(fill="x")
+        app.style_widget(dwrap, "inset")
+        self.detail = tk.Text(dwrap, bg=app.c("inset"), fg=app.c("dim"), bd=0,
+                              highlightthickness=0, font=_mono(8), wrap="word",
+                              width=1, height=7)
+        app.style_widget(self.detail, "inset", "dim")
+        dsb = ttk.Scrollbar(dwrap, orient="vertical", command=self.detail.yview,
+                            style=app.scroll_style())
+        self.detail.configure(yscrollcommand=dsb.set)
+        dsb.pack(side="right", fill="y")
+        self.detail.pack(side="left", fill="both", expand=True, padx=6, pady=(4, 4))
+        self.detail.configure(state="disabled")
+        self.detail.insert("end", app.t("ped.detail.empty"))
+        self._detail = None
+        self._detail_index = -1
+        self._detail_cache = {}
         self.text = tk.Text(wrap, bg=app.c("inset"), fg=app.c("dim"), bd=0,
                             highlightthickness=0, font=_mono(9), wrap="word", width=1, height=10)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.text.yview,
@@ -1308,6 +1345,25 @@ class PedPage(_Page):
         app.style_widget(self.state, "card", "faint")
 
         app._button(self.btnrow, app.t("ped.add"), self._add_folder, primary=True, fixed=128).pack(side="right")
+
+        shoe_row = tk.Frame(self.report_card.body, bg=app.c("card"))
+        shoe_row.pack(fill="x", pady=(6, 0))
+        app.style_widget(shoe_row, "card")
+        self.shoe_label = tk.Label(shoe_row, text=app.t("ped.shoe.target"), bg=app.c("card"),
+                                   fg=app.c("dim"), font=_font(9), anchor="w")
+        self.shoe_label.pack(side="left")
+        app.style_widget(self.shoe_label, "card", "dim")
+        self.shoe_pick = ttk.Combobox(shoe_row, state="readonly", width=18,
+                                      values=[app.t(k) for k, _v in SHOE_CHOICES])
+        self.shoe_pick.current(0)
+        self.shoe_pick.pack(side="left", padx=(8, 6))
+        self.btn_shoe = app._button(shoe_row, app.t("ped.shoe.apply"), self.apply_shoe)
+        self.btn_shoe.pack(side="left", padx=(0, 8))
+        self.shoe_state = tk.Label(shoe_row, text="", bg=app.c("card"), fg=app.c("faint"),
+                                   font=_font(8), anchor="w")
+        self.shoe_state.pack(side="left", fill="x", expand=True)
+        app.style_widget(self.shoe_state, "card", "faint")
+        self.listbox.bind("<<ListboxSelect>>", self._on_pick_row, add="+")
         self.set_state(app.t("ped.pick"))
 
     # -- file handling ---------------------------------------------------
@@ -1323,6 +1379,13 @@ class PedPage(_Page):
     def retranslate(self):
         super().retranslate()
         self._refresh_pick()
+        self.detail_title.configure(text=self.app.t("ped.detail"))
+        self.shoe_label.configure(text=self.app.t("ped.shoe.target"))
+        self.btn_shoe.configure(text=self.app.t("ped.shoe.apply"))
+        current = self.shoe_pick.current()
+        self.shoe_pick.configure(values=[self.app.t(k) for k, _v in SHOE_CHOICES])
+        if 0 <= current < len(SHOE_CHOICES):
+            self.shoe_pick.current(current)
         if not self.listbox.size():
             self.set_state(self.app.t("ped.pick"))
 
@@ -1351,6 +1414,7 @@ class PedPage(_Page):
         self.pairs = found
         self.status = [None] * len(found)
         self.picked = set()
+        self._detail_cache = {}
         self.listbox.delete(0, "end")
         for stem, _ydd, _ymt in found:
             self.listbox.insert("end", "\u2610  " + stem)
@@ -1363,6 +1427,7 @@ class PedPage(_Page):
         self.pairs = []
         self.status = []
         self.picked = set()
+        self._detail_cache = {}
         self.listbox.delete(0, "end")
         self.note.configure(text="")
         self.text.delete("1.0", "end")
@@ -1376,7 +1441,7 @@ class PedPage(_Page):
     def _mark(self, index, state):
         self.status[index] = state
         mark = {"ok": "\u2713", "bad": "\u2611", None: "\u2610"}[state]
-        color = {"ok": self.app.c("fg"), "bad": self.app.c("danger")}.get(state, self.app.c("faint"))
+        color = {"ok": "fg", "bad": "danger"}.get(state, "faint")
         text = "%s  %s" % (mark, self.pairs[index][0])
         if hasattr(self.listbox, "set_row"):
             self.listbox.set_row(index, text, color)
@@ -1397,10 +1462,10 @@ class PedPage(_Page):
             return None
         if index in self.picked:
             self.picked.discard(index)
-            glyph, color = "\u2610", self.app.c("danger")
+            glyph, color = "\u2610", "danger"
         else:
             self.picked.add(index)
-            glyph, color = "\u2611", self.app.c("danger")
+            glyph, color = "\u2611", "danger"
         self.listbox.selection_clear(0, "end")
         name = self.pairs[index][0]
         if hasattr(self.listbox, "set_row"):
@@ -1410,6 +1475,7 @@ class PedPage(_Page):
             self.listbox.insert(index, "%s  %s" % (glyph, name))
             self.listbox.itemconfigure(index, foreground=color)
         self._refresh_pick()
+        self._open_detail(index)
         return "break"
 
     def _refresh_pick(self):
@@ -1419,6 +1485,98 @@ class PedPage(_Page):
             self.btn_fix.configure(state=("normal" if picked else "disabled"))
         except (tk.TclError, KeyError, AttributeError):
             pass
+
+    # -- per-ped detail --------------------------------------------------
+    def _on_pick_row(self, _event=None):
+        """Show the selected ped's files, check result and shoe channel."""
+        try:
+            sel = self.listbox.curselection()
+        except tk.TclError:
+            return
+        if sel:
+            self._open_detail(sel[0])
+
+    def _open_detail(self, index):
+        if index < 0 or index >= len(self.pairs):
+            return
+        self._detail_index = index
+        cached = self._detail_cache.get(index)
+        if cached is not None:
+            self._show_detail(cached)
+            return
+        stem, ydd, ymt = self.pairs[index]
+
+        def work():
+            try:
+                data = ped_detail.detail(stem, ydd, ymt)
+            except Exception as exc:  # noqa: BLE001 - shown in the card
+                data = {"error": str(exc)}
+            self._detail_cache[index] = data
+            self.frame.after(0, lambda: self._show_detail(data))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_detail(self, data):
+        self._detail = data
+        text = data["error"] if "error" in data else self._format_detail(data)
+        try:
+            self.detail.configure(state="normal")
+            self.detail.delete("1.0", "end")
+            self.detail.insert("end", text)
+            self.detail.configure(state="disabled")
+        except tk.TclError:
+            pass
+
+    def _format_detail(self, d):
+        t = self.app.t
+        lines = [
+            t("ped.detail.pair").format(stem=d["stem"], ymt=d["ymt"], ydd=d["ydd"]),
+            t("ped.detail.versions").format(yver=d["ymt_ver"], dver=d["ydd_ver"],
+                                            ysize=_size(d["ymt_size"]), dsize=_size(d["ydd_size"])),
+        ]
+        if d.get("shoe_error"):
+            lines.append(t("ped.detail.shoe_error").format(msg=d["shoe_error"]))
+        ch = d["channel"] or "none"
+        lines.append(t("ped.shoe.channel").format(ch=ch, n=len(d["channel_rows"])))
+        for row in d["channel_rows"]:
+            lines.append("  %s#%d  %s" % (row["slot_name"], row["drawbl"], row["shoe_name"]))
+        lines.append(t("ped.detail.check").format(n=len(d["problems"])))
+        for problem in d["problems"][:8]:
+            lines.append("  - " + problem)
+        advice = d.get("advice") or ""
+        if advice in ("ok", "fix", "align", "error"):
+            lines.append(t("ped.detail.advice." + advice))
+        return "\n".join(lines)
+
+    def apply_shoe(self):
+        """Write the chosen shoe hash on this ped's channel rows (with .bak)."""
+        d = getattr(self, "_detail", None)
+        index = getattr(self, "_detail_index", -1)
+        if not d or index < 0 or index >= len(self.pairs):
+            self.set_state(self.app.t("ped.detail.empty"))
+            return
+        choice = self.shoe_pick.current()
+        if choice <= 0:
+            self.set_state(self.app.t("ped.shoe.keep"))
+            return
+        shoe = SHOE_CHOICES[choice][1]
+        rows = d.get("channel_rows") or []
+        if not rows:
+            self.set_state(self.app.t("ped.shoe.none"))
+            return
+        _stem, _ydd, ymt = self.pairs[index]
+        targets = [(r["comp"], r["drawbl"]) for r in rows]
+        try:
+            changed = shoe_audio.apply_set_shoe(ymt, shoe, targets)
+        except Exception as exc:  # noqa: BLE001 - reported in the card
+            self.set_state("err: %s" % exc)
+            return
+        if not changed:
+            self.shoe_state.configure(text=self.app.t("ped.shoe.noop"))
+        else:
+            self.shoe_state.configure(text=self.app.t("ped.shoe.applied").format(msg=changed[0]))
+        self._detail_cache.pop(index, None)
+        self._open_detail(index)
 
     # -- helpers ---------------------------------------------------------
     def set_bar(self, done, total):
@@ -1602,7 +1760,8 @@ class PedPage(_Page):
         kind, data = payload
         if kind == "scan":
             total, ok, bad, _fixed = data
-            self.summary.configure(text=self.app.t("ped.done").format(n=total, ok=ok, bad=bad),
+            key = "ped.done.clean" if not bad else "ped.done"
+            self.summary.configure(text=self.app.t(key).format(n=total, ok=ok, bad=bad),
                                    fg=self.app.c("danger" if bad else "green"))
             first_bad = next((i for i, state in enumerate(self.status) if state == "bad"), None)
             if first_bad is not None:
@@ -1624,8 +1783,8 @@ def build_ped_page(app, parent):
 class RpfPage(_Page):
     """Defragment .rpf archives: give the space freed by compression back to disk.
 
-    This is the only page that needs CodeWalker, so the folder picker lives here
-    instead of on the compression page where it looked like a compression setting.
+    The defrag runs on the pure-Python RPF7 writer, so there is no folder to pick
+    and no build to detect.
     """
 
     suffixes = (".rpf",)
@@ -1635,10 +1794,8 @@ class RpfPage(_Page):
         super().__init__(app, parent)
         self.owner = self
 
-        # CodeWalker is not used any more: the defrag runs on the pure-Python RPF7
-        # writer, so there is no folder to pick and no build to detect.
-        self.cw_var = tk.StringVar(value="")
-
+        # The defrag runs on the pure-Python RPF7 writer; there is no external
+        # build to detect and no folder to pick.
         self.report_card = Card(self.right, app, "report")
         self.report_card.pack(fill="both", expand=True, pady=(10, 0))
         self.text = tk.Text(self.report_card.body, bg=app.c("inset"), fg=app.c("dim"),
@@ -1731,6 +1888,14 @@ class RpfPage(_Page):
         self.repack_btn.configure(state="disabled" if busy else "normal")
         self.bar.place_configure(relwidth=0.0)
 
+    def retranslate(self):
+        super().retranslate()
+        t = self.app.t
+        self.repack_btn.configure(text=t("rpf.start"))
+        self.stop_btn.configure(text=t("cancel"))
+        self.add_btn.configure(text=t("rpf.add"))
+        self.add_dir_btn.configure(text=t("rpf.add_dir"))
+
     def repack(self):
         paths = list(self.files)
         if not paths:
@@ -1819,6 +1984,227 @@ class RpfPage(_Page):
 
 def build_rpf_page(app, parent):
     page = RpfPage(app, parent)
+    return page
+
+
+class RpfDiagPage(_Page):
+    """Read-only diagnosis of .rpf archives: find the damage that crashes the game."""
+
+    suffixes = (".rpf",)
+    file_title = "rpfdiag.files"
+
+    def __init__(self, app, parent):
+        super().__init__(app, parent)
+        self.owner = self
+        self.deep = tk.BooleanVar(value=True)
+
+        self.report_card = Card(self.right, app, "rpfdiag.report")
+        self.report_card.pack(fill="both", expand=True, pady=(10, 0))
+        wrap = tk.Frame(self.report_card.body, bg=app.c("inset"),
+                        highlightbackground=app.c("stroke"), highlightthickness=1)
+        wrap.pack(fill="both", expand=True)
+        app.style_widget(wrap, "inset")
+        self.text = tk.Text(wrap, bg=app.c("inset"), fg=app.c("dim"),
+                            insertbackground=app.c("fg"), relief="flat", bd=0,
+                            highlightthickness=0,
+                            font=_mono(8), wrap="word", width=1, height=8)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.text.yview,
+                           style=app.scroll_style())
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        app.style_widget(self.text, "inset", "dim")
+        for name, color, font in (("title", "fg", _mono(9)), ("dim", "dim", None),
+                                  ("ok", "green", None), ("warn", "warning", None),
+                                  ("err", "danger", None), ("info", "faint", None)):
+            self._tag(name, color, font)
+
+        action = tk.Frame(self.report_card.body, bg=app.c("card"))
+        action.pack(fill="x", pady=(8, 0))
+        app.style_widget(action, "card")
+
+        buttons = tk.Frame(action, bg=app.c("card"))
+        buttons.pack(fill="x")
+        app.style_widget(buttons, "card")
+        self.go_btn = app._button(buttons, app.t("rpfdiag.start"), self.diagnose, primary=True)
+        self.go_btn.pack(side="left")
+        self.deep_cb = tk.Checkbutton(
+            buttons, text=app.t("rpfdiag.deep"), variable=self.deep,
+            bg=app.c("card"), fg=app.c("dim"), activebackground=app.c("card"),
+            activeforeground=app.c("fg"), selectcolor=app.c("inset"),
+            font=_font(9), bd=0, highlightthickness=0, anchor="w")
+        self.deep_cb.pack(side="left", padx=(12, 0))
+        app.style_widget(self.deep_cb, "card", "dim")
+        self.show_info = tk.BooleanVar(value=False)
+        self.info_cb = tk.Checkbutton(
+            buttons, text=app.t("rpfdiag.show_info"), variable=self.show_info,
+            command=self._rerender,
+            bg=app.c("card"), fg=app.c("dim"), activebackground=app.c("card"),
+            activeforeground=app.c("fg"), selectcolor=app.c("inset"),
+            font=_font(9), bd=0, highlightthickness=0, anchor="w")
+        self.info_cb.pack(side="left", padx=(12, 0))
+        app.style_widget(self.info_cb, "card", "dim")
+
+        self.summary = tk.Label(action, text="", bg=app.c("card"), fg=app.c("dim"),
+                                font=_font(9), anchor="e", justify="right")
+        self.summary.pack(fill="x", pady=(6, 0))
+        app.style_widget(self.summary, "card", "dim")
+        self.state = tk.Label(action, text="", bg=app.c("card"), fg=app.c("faint"),
+                              font=_font(8), anchor="e", justify="right", wraplength=560)
+        self.state.pack(fill="x", pady=(4, 0))
+        app.style_widget(self.state, "card", "faint")
+
+        self.add_dir_btn = app._button(self.btnrow, app.t("rpf.add_dir"), self._add_folder, fixed=128)
+        self.add_dir_btn.pack(side="right")
+        self.add_btn = app._button(self.btnrow, app.t("rpf.add"), self._add_files, primary=True, fixed=128)
+        self.add_btn.pack(side="right", padx=(0, 6))
+
+        self.busy = False
+        self._set_busy(False)
+
+    # -- files -----------------------------------------------------------
+    def pick(self):
+        return _pick_files(self.app, self.app.t("rpf.add"),
+                           [("archives", "*.rpf"), ("all", "*.*")])
+
+    def pick_dir(self):
+        return _walk(_pick_dir(self.app, self.app.t("rpf.add_dir")), self.suffixes)
+
+    def _after_add(self):
+        self.listbox.delete(0, "end")
+        for path in self.files:
+            self.listbox.insert("end", "%s  %s" % (os.path.basename(path), _human(_size_of(path))))
+
+    # -- report ----------------------------------------------------------
+    def write(self, text):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        if text:
+            self.text.insert("end", text)
+        self.text.configure(state="disabled")
+
+    def set_state(self, text):
+        self.state.configure(text=text)
+
+    def _tag(self, name, color, font=None):
+        options = {"foreground": self.app.c(color)}
+        if font is not None:
+            options["font"] = font
+        self.text.tag_configure(name, **options)
+
+    def _set_busy(self, busy):
+        self.busy = busy
+        for widget in (self.btn_clear, self.btn_remove, self.add_btn, self.add_dir_btn,
+                       self.listbox):
+            try:
+                widget.configure(state="disabled" if busy else "normal")
+            except Exception:  # noqa: BLE001
+                pass
+        self.go_btn.configure(state="disabled" if busy else "normal")
+
+    # -- worker ----------------------------------------------------------
+    def retranslate(self):
+        super().retranslate()
+        t = self.app.t
+        self.go_btn.configure(text=t("rpfdiag.start"))
+        self.deep_cb.configure(text=t("rpfdiag.deep"))
+        self.info_cb.configure(text=t("rpfdiag.show_info"))
+        self.add_btn.configure(text=t("rpf.add"))
+        self.add_dir_btn.configure(text=t("rpf.add_dir"))
+
+    def diagnose(self):
+        paths = list(self.files)
+        if not paths:
+            self.set_state(self.app.t("rpfdiag.need"))
+            return
+        if self.busy:
+            return
+        deep = bool(self.deep.get())
+        self._set_busy(True)
+        self.write("")
+        self.summary.configure(text="")
+        self.set_state(self.app.t("rpfdiag.running"))
+
+        def work():
+            rows = []
+            errors = warns = notes = 0
+            for path in paths:
+                name = os.path.basename(path)
+                try:
+                    with open(path, "rb") as stream:
+                        data = stream.read()
+                except OSError as exc:
+                    rows.append(("err", "ERROR OPEN  %s: %s" % (name, exc)))
+                    errors += 1
+                    continue
+                count = 0
+                try:
+                    _enc, entries = rpf7.parse(data)
+                    count = sum(1 for _p, e in rpf7.walk(entries) if e["kind"] != "dir")
+                except Exception:  # noqa: BLE001 - audit reports the reason below
+                    pass
+                rows.append(("title", "%s  (%d entries)" % (name, count)))
+                try:
+                    issues = rpf_audit.audit_bytes(data, name, deep)
+                except Exception as exc:  # noqa: BLE001 - defensive only
+                    issues = [rpf_audit.Issue("ERROR", "RPF-UNREADABLE", name, str(exc))]
+                pkg_errors = pkg_warns = 0
+                for issue in issues:
+                    detail = issue.detail or ""
+                    if issue.level == "ERROR":
+                        errors += 1
+                        pkg_errors += 1
+                        tag = "err"
+                    elif issue.level == "WARN":
+                        warns += 1
+                        pkg_warns += 1
+                        tag = "warn"
+                    else:
+                        notes += 1
+                        tag = "info"
+                    line = "  %-5s %s" % (issue.level, issue.rule)
+                    where = issue.path if issue.path and issue.path != name else ""
+                    if where:
+                        line += "  " + where
+                    if detail:
+                        line += "  " + detail
+                    rows.append((tag, line))
+                if not pkg_errors and not pkg_warns:
+                    rows.append(("ok", "  OK"))
+            summary = "%d archive(s): %d error(s), %d warning(s), %d note(s)" % (
+                len(paths), errors, warns, notes)
+            self.frame.after(0, lambda: self._show(rows, summary))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show(self, rows, summary):
+        self._last_rows = rows
+        self._render()
+        self.summary.configure(text=summary)
+        self.set_state("")
+        self._set_busy(False)
+
+    def _rerender(self):
+        self._render()
+
+    def _render(self):
+        rows = getattr(self, "_last_rows", [])
+        show_info = bool(self.show_info.get())
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        hidden = 0
+        for tag, line in rows:
+            if tag == "info" and not show_info:
+                hidden += 1
+                continue
+            self.text.insert("end", line + "\n", tag)
+        if hidden:
+            self.text.insert("end", "  " + self.app.t("rpfdiag.hidden").format(n=hidden) + "\n", "dim")
+        self.text.configure(state="disabled")
+
+
+def build_rpf_diag_page(app, parent):
+    page = RpfDiagPage(app, parent)
     return page
 
 

@@ -6,7 +6,7 @@ of minutes, so everything that can fail cheaply is checked first.
 ## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q        # expect: Ran 105 tests, OK
+python -m unittest discover -s tests -q        # expect: Ran 145 tests, OK
 node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null

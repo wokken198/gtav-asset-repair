@@ -358,8 +358,7 @@ def legacy_for(ydd: str) -> bool:
 def check_pair(stem: str, ydd: str, ymt: str, core_dir: str = "", work: str = "") -> Report:
     """Audit one ped pair straight from its binaries.
 
-    `core_dir` and `work` are kept for signature compatibility with the CLI and
-    the GUI, but the audit no longer exports anything through CodeWalker.
+    `core_dir` and `work` are unused compatibility arguments.
     """
     report = audit(stem, ydd, ymt, ydd, ymt)
     report.legacy = legacy_for(ydd)

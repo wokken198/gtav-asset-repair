@@ -58,6 +58,14 @@ GEN9_YDD_VERSION = 159
 LEGACY_YFT_VERSION = 162
 GEN9_YFT_VERSION = 171
 
+# Runtime vtable addresses the gen9 engine loads for an expression dictionary.
+# Measured in the shipped gen9 expressions.rpf (2026-12-10); a gen8 .yed carries
+# 0x40573560 / 0x405A3558 instead, and the gen9 engine dereferences those and
+# crashes.  The data layout itself is identical between generations, so the
+# upgrade is just these two pointers.
+GEN9_YED_DICTIONARY_VFT = 0x40700198
+GEN9_YED_EXPRESSION_VFT = 0x4074F320
+
 # CodeWalker writes zlib level 6; this is not a tuning knob.
 COMPRESSION_LEVEL = 6
 
@@ -1069,6 +1077,52 @@ def convert_ytd(raw: bytes) -> bytes:
     return build_gen9(textures, keys_before)
 
 
+def convert_yed(raw: bytes, filename: str = "yed") -> tuple[bytes, str, str]:
+    """Give a gen8 expression dictionary the gen9 runtime vtable addresses.
+
+    Both generations share the data layout; a gen8 .yed only differs in the two
+    vtable pointers stored in the system page (dictionary header + every
+    expression).  A gen9 engine dereferences them, so a gen8 file crashes it.
+    This rebuilds the RSC7 container (same version and flags) around the patched
+    page; everything else is copied byte for byte.  Files that already carry
+    the gen9 addresses are copied unchanged.
+    """
+    _ytdmod._load_reader()                       # puts vendor/ on sys.path
+    yed_api = importlib.import_module("fivefury.yed")
+    resource = importlib.import_module("fivefury.resource")
+    doc = yed_api.read_yed(raw, path=filename)
+    system = bytearray(doc.system_data)
+    if not system:
+        raise UnsupportedResource(f"{filename}: empty expression dictionary body")
+    vfts = {doc.dictionary.file_vft} | {e.vft for e in doc.dictionary.expressions}
+    if vfts <= {GEN9_YED_DICTIONARY_VFT, GEN9_YED_EXPRESSION_VFT}:
+        return raw, "copied", "already gen9 (gen9 vtable addresses)"
+    struct.pack_into("<I", system, 0, GEN9_YED_DICTIONARY_VFT)
+    for expression in doc.dictionary.expressions:
+        struct.pack_into("<I", system, expression.offset, GEN9_YED_EXPRESSION_VFT)
+    out = resource.build_rsc7(
+        bytes(system), version=doc.version,
+        graphics_data=doc.graphics_data,
+        system_flags=doc.system_flags,
+        graphics_flags=doc.graphics_flags)
+    return out, "converted", "gen8 vtables raised to the gen9 ones"
+
+
+def readback_yed_problems(source: bytes, converted: bytes) -> list[str]:
+    """Re-read a converted .yed; every vtable must now be the gen9 address."""
+    _ytdmod._load_reader()
+    yed_api = importlib.import_module("fivefury.yed")
+    try:
+        doc = yed_api.read_yed(converted)
+        vfts = {doc.dictionary.file_vft} | {e.vft for e in doc.dictionary.expressions}
+    except Exception as exc:                                # noqa: BLE001
+        return [f"readback failed: {type(exc).__name__}: {exc}"]
+    expected = {GEN9_YED_DICTIONARY_VFT, GEN9_YED_EXPRESSION_VFT}
+    if not vfts <= expected:
+        return ["readback vft mismatch: " + ", ".join("0x%08X" % v for v in sorted(vfts))]
+    return []
+
+
 def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
     """Convert one resource by extension; returns (payload, action, note).
 
@@ -1119,6 +1173,8 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
             raise UnsupportedResource(
                 f"{filename}: .yft conversion failed: "
                 f"{type(exc).__name__}: {exc}") from exc
+    if ext == ".yed":
+        return convert_yed(raw, filename)
     if ext in _PASSTHROUGH_VERSIONS:
         expected = _PASSTHROUGH_VERSIONS[ext]
         if version != expected:
@@ -1145,7 +1201,7 @@ class ConversionResult:
         return self.action != "skipped" and not self.problems
 
 
-CONVERTIBLE = (".ytd", ".ymt", ".yld", ".ydd", ".yft")
+CONVERTIBLE = (".ytd", ".ymt", ".yld", ".ydd", ".yft", ".yed")
 
 
 def _copy_passthrough(src: str, dst: str, rel: str) -> ConversionResult:
@@ -1208,6 +1264,8 @@ def convert_file(src: str, dst: str) -> ConversionResult:
             problems = readback_problems(raw, out)
         elif ext == ".yft":
             problems = readback_yft_problems(raw, out)
+        elif ext == ".yed":
+            problems = readback_yed_problems(raw, out)
         else:
             problems = readback_ydd_problems(raw, out)
     else:

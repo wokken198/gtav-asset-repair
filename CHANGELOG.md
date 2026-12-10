@@ -2,6 +2,39 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.8.8] - 2026-12-11
+
+The crash-scanner release.
+
+### Added
+
+- **RPF diagnosis page** (the GUI face of `rpf check`): pick one or more `.rpf`
+  archives, hit Diagnose, and every page lists what a crash typically leaves behind —
+  missing/wrong RSC7 headers on resource entries (CodeWalker writes), broken
+  compression streams (OpenIV/CW rewrites), entries that run past the archive (the
+  ≥16 MiB header quirk), encrypted directories, and in deep mode the YED expression
+  tables. Clean archives print a single `OK` line; the corner summary stays numeric.
+- `rpf check` on the command line (`--deep`, `--json`, exit code 1 when any ERROR is
+  found).
+- **PED repair page** gained the per-ped detail card: select a row to see the
+  ymt/ydd sizes and version pair, the drift problems and their fix advice, and the
+  shoe (footstep) channel rows; the shoe combobox writes the hash through `.bak` +
+  readback, one ped at a time.
+- **Convert Gen8→9** accepts `.yed` expression dictionaries: the gen8 vtables
+  (`0x40573560`/`0x405A3558`) are raised to the gen9 pair (`0x40700198`/`0x4074F320`)
+  and the RSC7 container is rebuilt around the untouched data page; files that already
+  carry gen9 are copied through. README (EN/CN) and the page description list `.yed`.
+
+### Fixed
+
+- `rpf check` on a 0-byte archive printed a traceback; it now reports
+  `RPF-UNREADABLE · archive is too short to hold an RPF7 header` (exit 1).
+- `yed check` / `yed fix` crashed with `ModuleNotFoundError: fivefury` outside the
+  bundled environment; they now load the reader from `vendor/`, like the rest of the tool.
+- The diagnosis deep check reported every plain-data `.yed` entry as `YED-BROKEN` (the
+  import error was swallowed): plain entries are `PLAIN-STORAGE` INFO, and only a
+  resource entry without an RSC7 header is an ERROR.
+
 ## [0.8.1] - 2026-12-09
 
 ### Fixed

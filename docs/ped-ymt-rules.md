@@ -66,6 +66,61 @@ in order.
    Ship the trimmed build: tools that enumerate `compInfos` (Menyoo's wardrobe
    among them) do read the list.
 
+## Shoe (footstep) audio
+
+Each `compInfos` row carries two audio hashes; only one of them is the shoe:
+
+| hash | XML name | meaning |
+| --- | --- | --- |
+| `0xFC507D28` | `pedXml_audioID2` | **shoe / footstep** (`shoe_*` enum) |
+| `0x2FD08CEF` | `pedXml_audioID` | cloth (`cloth_*` enum) |
+
+Measured on the 41 vanilla `a_f_y_*` peds (2026-12) and on the addon peds in
+`addonped ymt`:
+
+1. A real `shoe_*` hash only ever appears on **`lowr` (slot 4)** rows, plus a
+   few `feet` (slot 6) rows (`a_f_y_behvills_01` `feet` = `shoe_heels`).
+   Every other row carries `0x1D632BA1` — vanilla's "no audio" value, not 0.
+2. Examples: `a_f_y_business_01.lowr#0` = `shoe_heels`;
+   `a_f_y_genhot_01.lowr#1` = `shoe_rubber_boots`.
+3. The 13 `shoe_*` values come from CodeWalker's `MetaNames.cs` (the
+   "more ped.ymt's hashes from Siprus" block); `joaat` reproduces all of them,
+   locked by `tests/test_shoe_audio.py`. Community corroboration (YMTEditor mod
+   page comment, 2022-12-16): `hash_2fD08CEF` "denotes the sound file that will
+   play for the type of shoe" — shoe_trainer, shoe_flip_flop, dress shoes, heavy
+   boots, heels and so on — matching the table above.
+4. **Which rows the engine actually reads (measured in game, 2026-12-10, on
+   `2b`/`2bdlcw`/`a2`/`gentiana`/`momininja`/`misaki`/`adare6`/`kasumi`):**
+   - `lowr` (slot 4): read. Writing a new `shoe_*` here changes the sound.
+   - `uppr` (slot 3): read **only when the ped has no `lowr` row** — `misaki`
+     (`uppr` 5 rows, no `lowr`) plays `shoe_flip_flops`; `adare6` (which has
+     `lowr` rows) keeps playing trainers even with `uppr` = `shoe_high_heels`.
+   - `head` (0), `accs` (8), `hair` (2), `task` (9), `decl` (10): **never**
+     read. `kasumi` with all 17 `head` rows / 4 `accs` / 4 `hair` / 4 `task` /
+     1 `decl` set to `shoe_high_heels` still plays the default trainers sound.
+   - Moving a row to the `lowr` slot (`compIdx` 0 → 4) is **not** a workaround:
+     no sound change, and the game crashes when switching clothes. Rejected.
+   - A ped with no shoe hash anywhere plays the game default footstep. The user
+     compared it against the enum values in game (2026-12-10) and identifies it
+     as `shoe_heels` (earlier described as a "trainers" sound); the default is
+     therefore not neutral — it is a heel-style step, not silence.
+   - Audibility (user, in game, 2026-12-10): `shoe_trainers` and
+     `shoe_high_heels` are almost indistinguishable by ear; the difference is
+     minimal. Distinct types (`shoe_flip_flops`, `shoe_heavy_boots`) are clearly
+     audible. Do not use "sounds like trainers vs heels" as a verification
+     signal — it cannot tell the two apart reliably.
+5. Consequence for the addon set: 14 peds have `lowr` rows (writable, even
+   `gentiana` whose original value was `none`); 4 have only `uppr` rows
+   (`leifang`, `misaki`, `ped_alin`, `tamaki`); and 9 with neither
+   (`adare4`, `kasumi`, `mai_beach`, `mai_bikini`, `marin_kitagawa`, `nanami`,
+   `tamaki_bn`, `yukino`, `yukino_bn`) cannot get a shoe sound from the ymt at
+   all — they play the default footstep unless the ydd gains a lowr drawable.
+
+The write path (`shoe_audio.apply_set_shoe`) rewrites the target rows only,
+re-reads the packed file, checks that every other field is byte-identical, keeps
+`<name>.ymt.bak`, then renames. `gtav-asset-repair ped shoes <dir>` audits (and
+`--fix SHOE --apply` writes) it; the GUI can call the same functions.
+
 ## Traps that pass every count check
 
 - **`aTexData` length is not the ydd texture count.** A vanilla head component

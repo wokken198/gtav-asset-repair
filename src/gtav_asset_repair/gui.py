@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.8.1"
+VERSION = "0.8.8"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -44,6 +44,7 @@ LANG = {
     "nav.normal": "Normal maps (DDS)",
         "nav.mip": "Mip check (DDS/YTD)",
         "nav.rpf": "Defragment (RPF)",
+        "nav.rpfdiag": "RPF diagnosis (RPF)",
         "nav.ytd": "Textures (YTD)",
         "nav.convert": "Convert Gen8→9",
         "title": "Badge normal map",
@@ -85,6 +86,7 @@ LANG = {
         "convert.desc": (
             "It reads every mesh, rewrites it in the gen9 layout and reads the result back to check it.\n"
             "That is what keeps script_rt_* render-target flags alive: losing them crashes the game when the car spawns.\n"
+            "Files: .ytd / .ydd / .yft / .ymt / .yld / .yed (.yed = expression dictionaries; the gen8 vtables are raised to the gen9 ones).\n"
             "A 13 MB body file takes about 10 seconds; one car (body, _hi and paint) around 20."
         ),
         "convert.output": "Output",
@@ -111,7 +113,7 @@ LANG = {
         "convert.act.skipped": "skipped",
         "convert.act.failed": "failed",
         "page.ped.title": "Ped YMT repair",
-    "page.ped.sub": "Validate the .ymt against its .ydd and correct the parameter drift, which may cause misplaced parts, broken LODs, wrong textures, random loading and spawn crashes.",
+    "page.ped.sub": "Validate the .ymt against its .ydd and correct the parameter drift, which may cause misplaced parts, broken LODs, wrong textures, random loading and spawn crashes. The correct shoe sound can also be set by hand.",
     "ped.files": "PED files",
     "ped.add": "Add folder",
     "ped.clear": "Clear",
@@ -124,7 +126,7 @@ LANG = {
     "ped.fixing": "repairing {name} ...",
     "ped.checking": "checking {name} ...",
     "page.ped.title": "PED YMT 修复",
-    "page.ped.sub": "Validate the .ymt against its .ydd and correct the parameter drift, which may cause misplaced parts, broken LODs, wrong textures, random loading and spawn crashes.",
+    "page.ped.sub": "Validate the .ymt against its .ydd and correct the parameter drift, which may cause misplaced parts, broken LODs, wrong textures, random loading and spawn crashes. The correct shoe sound can also be set by hand.",
     "ped.files": "PED 文件",
     "ped.add": "添加文件夹",
     "ped.clear": "清空",
@@ -154,29 +156,12 @@ LANG = {
         "mips.fix_none": "select at least one red file",
         "mips.fixed": "fixed {n} texture(s) -> {out}",
         "mips.clean": "no file needs more mips",
-        "ytd.cw": "CodeWalker",
-        "ytd.cw_browse": "Browse",
         "rpf.files": "RPF archives",
-        "rpf.cw": "CodeWalker.core",
-        "rpf.browse": "Browse",
-        "rpf.deep": "Deep search",
         "rpf.start": "Defrag RPF",
         "rpf.stop": "Stop",
         "rpf.add": "Add RPF",
         "rpf.add_dir": "Add folder",
-        "rpf.cw_ok": "found",
-        "rpf.cw_missing": "not found: use Browse or Deep search",
-        "rpf.cw_found_one": "found {name}",
-        "rpf.cw_found_many": "found {name} (and {count} more)",
-        "rpf.cw_deep_busy": "searching every drive, this can take a while...",
         "rpf.need_files": "add an .rpf on the left first",
-        "ytd.cw_detect": "Detect",
-        "ytd.cw_ok": "found",
-        "ytd.cw_found_one": "found {name}",
-        "ytd.cw_found_many": "found {name} (and {count} more builds)",
-        "ytd.cw_deep": "Deep search",
-        "ytd.cw_deep_busy": "deep search running, this can take a minute ...",
-        "ytd.cw_not_found": "no CodeWalker.Core.dll found; use Browse to point at the folder",
         "ytd.pick": "add a .ytd file first",
         "ytd.files": "YTD files",
         "ytd.add": "Add YTD",
@@ -188,7 +173,6 @@ LANG = {
         "ytd.analyze": "Analyze",
         "ytd.start": "Compress",
         "ytd.none": "add a .ytd file first",
-        "ytd.no_cw": "set the CodeWalker folder first",
         "ytd.legacy": "Legacy assets detected \u2014 convert them before using them in the Enhanced edition.",
         "ytd.version_gen9": "GEN9",
         "ytd.version_gen8": "GEN8",
@@ -295,6 +279,7 @@ LANG = {
     "nav.normal": "法线生成（DDS）",
         "nav.mip": "MIP 检查（YTD/DDS）",
         "nav.rpf": "Defragment (RPF)",
+        "nav.rpfdiag": "RPF 诊断（RPF）",
         "nav.ytd": "纹理压缩（YTD）",
         "nav.convert": "Gen8→Gen9 转换",
         "title": "车标法线",
@@ -336,6 +321,7 @@ LANG = {
         "convert.desc": (
             "逐网格读出、按 gen9 结构重写，再读回来自检。\n"
             "这样 script_rt_* 的渲染目标标志才能保住——丢了它，车一刷出游戏就崩。\n"
+            "支持文件：.ytd / .ydd / .yft / .ymt / .yld / .yed（.yed 是表情字典，gen8 的 VFT 会自动换成 gen9 的）。\n"
             "13 MB 的车身文件约 10 秒，一辆车（车身、_hi、贴图）约 20 秒。"
         ),
         "convert.output": "输出",
@@ -379,29 +365,12 @@ LANG = {
         "mips.fix_none": "先勾选至少一个标红的文件",
         "mips.fixed": "补齐完成：{n} 张 -> {out}",
         "mips.clean": "没有需要补 mip 的文件",
-        "ytd.cw": "CodeWalker",
-        "ytd.cw_browse": "浏览",
         "rpf.files": "RPF 档案",
-        "rpf.cw": "CodeWalker.core",
-        "rpf.browse": "浏览",
-        "rpf.deep": "深度搜索",
         "rpf.start": "Defrag RPF",
         "rpf.stop": "停止",
         "rpf.add": "添加 RPF",
         "rpf.add_dir": "添加文件夹",
-        "rpf.cw_ok": "已找到",
-        "rpf.cw_missing": "未找到：用「浏览」或「深度搜索」",
-        "rpf.cw_found_one": "已找到 {name}",
-        "rpf.cw_found_many": "已找到 {name}（另 {count} 个）",
-        "rpf.cw_deep_busy": "正在搜索所有磁盘，可能要一会儿…",
         "rpf.need_files": "先在左边添加一个 .rpf",
-        "ytd.cw_detect": "自动探测",
-        "ytd.cw_ok": "已找到",
-        "ytd.cw_found_one": "已找到 {name}",
-        "ytd.cw_found_many": "已找到 {name}（另有 {count} 个可用构建）",
-        "ytd.cw_deep": "深度搜索",
-        "ytd.cw_deep_busy": "深度搜索中，可能要一分钟左右…",
-        "ytd.cw_not_found": "没找到 CodeWalker.Core.dll；用「浏览」手动指定文件夹",
         "ytd.pick": "请先添加 .ytd 文件",
         "ytd.files": "YTD 文件",
         "ytd.add": "添加 YTD",
@@ -413,7 +382,6 @@ LANG = {
         "ytd.analyze": "分析",
         "ytd.start": "开始压缩",
         "ytd.none": "先添加 .ytd 文件",
-        "ytd.no_cw": "先设置 CodeWalker 目录",
         "ytd.legacy": "检测到旧版（GEN8）资源 \u2014 用于增强版前请先转换。",
         "ytd.version_gen9": "GEN9",
         "ytd.version_gen8": "GEN8",
@@ -517,7 +485,7 @@ LANG = {
 PED_TEXT = {
     "en": {
         "page.ped.title": "Ped YMT repair",
-        "page.ped.sub": "Validate the .ymt against its .ydd and correct the parameter drift, which may cause misplaced parts, broken LODs, wrong textures, random loading and spawn crashes.",
+        "page.ped.sub": "Validates every .ymt against its .ydd: drawable / compInfos drift (misplaced parts, broken LODs, wrong textures, random loading and spawn crashes), missing or surplus drawables, and the shoe-audio channel. Every finding comes with a fix: Align to YDD rewrites the drawable lists from the ydd, Fix selected repairs the compInfos drift, the shoe dropdown rewrites the shoe hash.",
         "ped.files": "PED files",
         "ped.add": "Add folder",
         "ped.clear": "Clear",
@@ -528,17 +496,41 @@ PED_TEXT = {
         "ped.pick": "no folder yet - add one that holds .ydd + .ymt pairs",
         "ped.checking": "checking {name} ...",
         "ped.fixing": "fixing {name} ...",
-        "ped.done": "checked {n} PED(s): {ok} ok, {bad} with problems",
+        "ped.done": "checked {n} PED(s): {ok} ok, {bad} with fixes",
+        "ped.done.clean": "checked {n} PED(s): {ok} ok, 0 problems",
         "ped.fixed": "fixed {n} PED(s)",
         "ped.picked": "{n} selected",
         "ped.clean": "every PED matches its .ydd",
         "ped.hdr.check": "Check {n} PED(s)",
         "ped.hdr.fix": "Repair {n} PED(s)",
         "ped.folder": "folder: {path}",
+        "ped.detail": "PED detail",
+        "ped.detail.empty": "click a row to inspect this ped",
+        "ped.detail.pair": "{stem}: {ymt} + {ydd}",
+        "ped.detail.versions": "ymt {yver} / {ysize}   ydd {dver} / {dsize}",
+        "ped.detail.shoe_error": "shoe: {msg}",
+        "ped.detail.check": "fixes: {n}",
+        "ped.detail.advice.ok": "advice: already matches",
+        "ped.detail.advice.fix": "advice: repairable in place (Fix)",
+        "ped.detail.advice.align": "advice: structural, use Align to YDD",
+        "ped.detail.advice.error": "advice: cannot check",
+        "ped.shoe.target": "Shoe",
+        "ped.shoe.apply": "Apply shoe",
+        "ped.shoe.keep": "leave as is",
+        "ped.shoe.default": "default",
+        "ped.shoe.barefoot": "barefoot",
+        "ped.shoe.flipflops": "slippers",
+        "ped.shoe.trainers": "sneakers",
+        "ped.shoe.highheels": "high heels",
+        "ped.shoe.boots": "boots",
+        "ped.shoe.channel": "shoe channel: {ch} ({n} row(s))",
+        "ped.shoe.none": "no shoe channel (no lowr/uppr/feet row)",
+        "ped.shoe.noop": "already set",
+        "ped.shoe.applied": "shoe written: {msg}",
     },
     "zh": {
         "page.ped.title": "PED YMT 修复",
-        "page.ped.sub": "用对应的 ydd 校验 .ymt，并纠正参数漂移；该问题可能导致部件错位、LOD 断裂、纹理错误、随机加载及生成崩溃。",
+        "page.ped.sub": "逐个 .ymt 对应 .ydd 勾稽：drawable / compInfos 参数漂移（会导致部件错位、LOD 断裂、纹理错误、随机加载与生成崩溃）、drawable 数量不符、鞋声通道。每条问题都附修复方案：Align to YDD 按 ydd 重写 drawable 列表，修复选定 修正 compInfos 漂移，鞋型下拉框重写鞋声哈希。",
         "ped.files": "PED 文件",
         "ped.add": "添加文件夹",
         "ped.clear": "清空",
@@ -549,19 +541,73 @@ PED_TEXT = {
         "ped.pick": "还没有选文件夹（需要同时含 .ydd 与 .ymt）",
         "ped.checking": "正在检查 {name} …",
         "ped.fixing": "正在修复 {name} …",
-        "ped.done": "检查完成：{n} 个 PED，{ok} 个正常，{bad} 个有问题",
+        "ped.done": "检查完成：{n} 个 PED，{ok} 个正常，{bad} 个带修复方案",
+        "ped.done.clean": "检查完成：{n} 个 PED，{ok} 个正常，0 problems",
         "ped.fixed": "修复完成：{n} 个 PED",
         "ped.picked": "已选 {n} 个",
         "ped.clean": "所有 PED 都与 .ydd 一致",
         "ped.hdr.check": "检查 {n} 个 PED",
         "ped.hdr.fix": "修复 {n} 个 PED",
         "ped.folder": "目录：{path}",
+        "ped.detail": "PED 详情",
+        "ped.detail.empty": "点选一行查看该 PED 的详情",
+        "ped.detail.pair": "{stem}：{ymt} + {ydd}",
+        "ped.detail.versions": "ymt {yver} / {ysize}   ydd {dver} / {dsize}",
+        "ped.detail.shoe_error": "鞋声：{msg}",
+        "ped.detail.check": "方案：{n} 条",
+        "ped.detail.advice.ok": "方案：无需修改",
+        "ped.detail.advice.fix": "方案：可原地修复（点“修复选定”）",
+        "ped.detail.advice.align": "方案：结构性不一致，用“对齐到 YDD”",
+        "ped.detail.advice.error": "方案：无法勾稽",
+        "ped.shoe.target": "鞋声",
+        "ped.shoe.apply": "应用鞋声",
+        "ped.shoe.keep": "不修改",
+        "ped.shoe.default": "默认",
+        "ped.shoe.barefoot": "光脚",
+        "ped.shoe.flipflops": "拖鞋",
+        "ped.shoe.trainers": "运动鞋",
+        "ped.shoe.highheels": "高跟",
+        "ped.shoe.boots": "靴子",
+        "ped.shoe.channel": "鞋声通道：{ch}（{n} 行）",
+        "ped.shoe.none": "没有鞋声通道（缺 lowr/uppr/feet 行）",
+        "ped.shoe.noop": "已经是这个值",
+        "ped.shoe.applied": "已写入鞋声：{msg}",
     },
 }
 for _lang, _items in PED_TEXT.items():
     LANG.setdefault(_lang, {}).update(_items)
 LANG["en"].update({k: v for k, v in PED_TEXT["en"].items()})
 LANG["zh"].update({k: v for k, v in PED_TEXT["zh"].items()})
+
+# --- RPF diagnosis strings ---
+RPFDIAG_TEXT = {
+    "en": {
+        "page.rpfdiag.title": "RPF diagnosis (RPF)",
+        "page.rpfdiag.sub": "Read-only structural check of .rpf archives. Checks: missing or wrong RSC7 headers on resource entries (CodeWalker writes), broken compression streams (OpenIV / CW rewrites), entry offsets that run past the archive (>= 16 MiB resources), encrypted directories (reported and skipped), and with deep scan the YED tables (VFT, expression count, plain file storage is normal). Nothing is modified.",
+        "rpfdiag.files": "Archives",
+        "rpfdiag.report": "Report",
+        "rpfdiag.start": "Diagnose",
+        "rpfdiag.deep": "Deep scan (YED)",
+        "rpfdiag.need": "add an .rpf archive first",
+        "rpfdiag.running": "diagnosing ...",
+        "rpfdiag.show_info": "Show notes (INFO)",
+        "rpfdiag.hidden": "... {n} INFO line(s) hidden - tick the notes box to list them",
+    },
+    "zh": {
+        "page.rpfdiag.title": "RPF 诊断（RPF）",
+        "page.rpfdiag.sub": "只读检查 .rpf 结构。检查项：资源条目的 RSC7 头缺失或错误（CodeWalker 写入）、压缩流损坏（OpenIV / CW 重写）、条目越界（≥16 MiB 资源头）、加密目录（只报告并跳过）、深度扫描 YED 表（VFT、表达式数量；普通文件裸存储属正常）。不会修改任何文件。",
+        "rpfdiag.files": "RPF 文件",
+        "rpfdiag.report": "报告",
+        "rpfdiag.start": "诊断",
+        "rpfdiag.deep": "深度扫描（YED）",
+        "rpfdiag.need": "先添加 .rpf 文件",
+        "rpfdiag.running": "诊断中……",
+        "rpfdiag.show_info": "显示提示（INFO）",
+        "rpfdiag.hidden": "……已隐藏 {n} 条 INFO 提示，勾选“显示提示”可查看",
+    },
+}
+for _lang, _items in RPFDIAG_TEXT.items():
+    LANG.setdefault(_lang, {}).update(_items)
 
 THEMES = {
     "light": dict(bg="#edf1f7", nav="#e7ecf4", card="#ffffff", hover="#f1f5fa", inset="#f7f9fc",
@@ -596,8 +642,7 @@ def load_config() -> dict:
     path = os.path.join(_config_dir(), "gui.json")
     if not os.path.exists(path):
         # One-shot migration: 0.7.1 renamed the folder, and a user upgrading from
-        # 0.7.0 would otherwise lose their CodeWalker path and end up looking at
-        # "set a CodeWalker folder" on every page that used to work.
+        # 0.7.0 would otherwise lose their settings.
         legacy = _legacy_config()
         if os.path.exists(legacy):
             try:
@@ -1009,6 +1054,7 @@ class FileList(tk.Frame):
         self.tree.tag_configure("odd", background=c("inset"))
         self.tree.tag_configure("even", background=c("card"))
         self.tree.tag_configure("hover", background=c("hover"))
+        self._retag()
 
     def __init__(self, master, app, **kw):
         pad = int(6 * app.sx)
@@ -1053,6 +1099,8 @@ class FileList(tk.Frame):
             tags = ["odd" if i % 2 == 0 else "even"]
             colour = self._row_fg.get(i)
             if colour:
+                if isinstance(colour, tuple):
+                    colour = self.app.c(colour[1])
                 name = "fg%d" % i
                 self.tree.tag_configure(name, foreground=colour)
                 tags.append(name)
@@ -1066,7 +1114,7 @@ class FileList(tk.Frame):
             return
         colour = kw.get("foreground")
         if colour:
-            self._row_fg[index] = colour
+            self._row_fg[index] = self._fg_key(colour)
         elif colour == "":
             self._row_fg.pop(index, None)
         self._retag()
@@ -1078,8 +1126,16 @@ class FileList(tk.Frame):
             return
         self.tree.item(kids[index], values=(text,))
         if fg:
-            self._row_fg[index] = fg
+            self._row_fg[index] = self._fg_key(fg)
         self._retag()
+
+    def _fg_key(self, fg):
+        """Accept a palette key or a literal colour; theme keys survive a theme switch."""
+        try:
+            self.app.c(fg)
+            return ("theme", fg)
+        except (KeyError, TypeError):
+            return fg
 
     def nearest(self, y):
         item = self.tree.identify_row(y)
@@ -1370,9 +1426,6 @@ class App(tk.Tk):
             # first run of this build: shipped defaults are English + light
             self.cfg.update(lang="en", theme="light", cfg_version=2)
         self.page_objects = {}
-        self.core_dir = self.cfg.get("cw", "")
-        if self.core_dir and not os.path.isdir(self.core_dir):
-            self.core_dir = ""
         self.current_page = "normals"
         self.lang = self.cfg.get("lang", "en")
         self.theme = self.cfg.get("theme", "light")
@@ -1808,7 +1861,7 @@ class App(tk.Tk):
                             justify="left")
 
     def _save(self):
-        self.cfg.update(dict(lang=self.lang, theme=self.theme, cw=self.core_dir,
+        self.cfg.update(dict(lang=self.lang, theme=self.theme,
                              strength=float(self.sl_strength.value.get()),
                              blur=float(self.sl_blur.value.get()),
                              alpha=float(self.sl_alpha.value.get()),
@@ -1855,9 +1908,10 @@ class App(tk.Tk):
         self.nav_rows = {}
         self._nav_hover = None
         icons = {"normals": "◆", "ytd": "▤", "mips": "▥", "ped": "⚙", "rpf": "▣",
-                 "convert": "⇄"}
+                 "rpfdiag": "🩺", "convert": "⇄"}
         for page, key in (("normals", "nav.normal"), ("ytd", "nav.ytd"), ("mips", "nav.mip"),
-                          ("ped", "nav.ped"), ("rpf", "nav.rpf"), ("convert", "nav.convert")):
+                          ("ped", "nav.ped"), ("rpf", "nav.rpf"), ("rpfdiag", "nav.rpfdiag"),
+                          ("convert", "nav.convert")):
             row = tk.Canvas(self._nav, bg=self.c("nav"), highlightthickness=0, bd=0,
                             height=int(36 * self.sx), width=int(192 * self.sx))
             row.pack(fill="x", padx=10, pady=1)
@@ -2047,6 +2101,7 @@ class App(tk.Tk):
         logs.pack(fill="both", expand=True, pady=(12, 0))
         self.log = tk.Text(logs.body, bg=self.c("inset"), fg=self.c("dim"), insertbackground=self.c("fg"),
                            bd=0, highlightthickness=0, font=_mono(9), wrap="word", width=1, height=8)
+        self.style_widget(self.log, "inset", "dim")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
 
@@ -2098,14 +2153,15 @@ class App(tk.Tk):
     def show_page(self, name):
         if name not in self.pages:
             from .gui_convert import build_convert_page
-            from .gui_pages import (build_mips_page, build_ped_page, build_rpf_page,
-                                    build_ytd_page)
+            from .gui_pages import (build_mips_page, build_ped_page, build_rpf_diag_page,
+                                    build_rpf_page, build_ytd_page)
 
             page = tk.Frame(self.page_host, bg=self.c("bg"))
             self.style_widget(page, "bg")
             self.pages[name] = page
             builder = {"mips": build_mips_page, "ped": build_ped_page,
-                       "rpf": build_rpf_page, "ytd": build_ytd_page,
+                       "rpf": build_rpf_page, "rpfdiag": build_rpf_diag_page,
+                       "ytd": build_ytd_page,
                        "convert": build_convert_page}[name]
             holder = builder(self, page)
             self.page_objects[name] = holder.owner

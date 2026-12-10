@@ -11,7 +11,6 @@ const MAX_CHARS = 6000;
 
 const pythonPath = () => process.env.GTA_TOOLS_PYTHON ?? "";
 const texconvPath = () => process.env.GTA_TOOLS_TEXCONV ?? "";
-const coreDir = () => process.env.GTA_TOOLS_CW ?? "";
 
 const STORE_STUB = "was not found; run without arguments to install from the Microsoft Store";
 
@@ -182,8 +181,6 @@ export function apply(ctx) {
 			async (args) => {
 				const argv = ["pack", "--xml", args.xml, "--build", args.build, "--out", args.out];
 				if (args.original !== undefined) argv.push("--original", args.original);
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv));
 			},
 		),
@@ -205,8 +202,6 @@ export function apply(ctx) {
 			async (args) => {
 				const argv = ["ytd", "list", ...args.files];
 				if (args.only !== undefined) argv.push("--only", args.only);
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv, 300000));
 			},
 		),
@@ -228,8 +223,6 @@ export function apply(ctx) {
 			async (args) => {
 				const argv = ["mips", "check", ...args.paths];
 				if (args.all === true) argv.push("--all");
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv, 300000));
 			},
 		),
@@ -259,8 +252,6 @@ export function apply(ctx) {
 				if (args.inplace === true) argv.push("--inplace");
 				if (args.out !== undefined) argv.push("--out", args.out);
 				if (args.json !== undefined) argv.push("--json", args.json);
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv, 900000));
 			},
 		),
@@ -282,8 +273,6 @@ export function apply(ctx) {
 			async (args) => {
 				const argv = ["ped", "check", ...args.paths];
 				if (args.json !== undefined) argv.push("--json", args.json);
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv, 900000));
 			},
 		),
@@ -305,8 +294,6 @@ export function apply(ctx) {
 			async (args) => {
 				const argv = ["ped", "fix", ...args.paths];
 				if (args.apply === true) argv.push("--apply");
-				const core = coreDir();
-				if (core.length > 0) argv.push("--core-dir", core);
 				return clip(await run(argv, 900000));
 			},
 		),

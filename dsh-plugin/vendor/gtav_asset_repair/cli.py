@@ -244,6 +244,96 @@ def cmd_pack(args) -> int:
     return 2
 
 
+def _vendor_fivefury() -> None:
+    """Put the bundled fivefury (a folder next to this module) on sys.path."""
+    vendor = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+    if vendor not in sys.path:
+        sys.path.insert(0, vendor)
+
+
+def _yed_imports():
+    _vendor_fivefury()
+    from fivefury.resource import build_rsc7
+    from fivefury.yed import read_yed
+    return read_yed, build_rsc7
+
+
+def cmd_yed_check(args) -> int:
+    try:
+        read_yed, _ = _yed_imports()
+    except ImportError as exc:
+        print("err  yed reader unavailable: %s" % exc, file=sys.stderr)
+        return 1
+    try:
+        doc = read_yed(args.path)
+    except Exception as exc:                                # noqa: BLE001
+        print("err  %s: %s" % (args.path, exc), file=sys.stderr)
+        return 1
+    dictionary = doc.dictionary
+    print("yed  %s" % args.path)
+    print("  version: %d" % doc.version)
+    print("  dictionary vft: 0x%08X" % dictionary.file_vft)
+    print("  expressions: %d" % len(dictionary.expressions))
+    vfts = sorted({e.vft for e in dictionary.expressions})
+    print("  expression vfts: %s" % (", ".join("0x%08X" % v for v in vfts) or "-"))
+    warns = []
+    if dictionary.file_vft <= 0x10000:
+        warns.append("dictionary vft is null/stale - a gen8 file loaded by a gen9 engine can crash")
+    if any(e.vft <= 0x10000 for e in dictionary.expressions):
+        warns.append("expression vft is null/stale - same risk")
+    try:
+        issues = doc.validate()
+        for warning in list(getattr(issues, "warnings", []) or [])[:6]:
+            warns.append(getattr(warning, "message", str(warning)))
+    except Exception:                                       # noqa: BLE001
+        pass                                                 # the read result still stands
+    if warns:
+        print("  warnings:")
+        for warning in warns:
+            print("    - %s" % warning)
+        return 2
+    print("  ok")
+    return 0
+
+
+def cmd_yed_fix(args) -> int:
+    import struct
+
+    try:
+        read_yed, build_rsc7 = _yed_imports()
+    except ImportError as exc:
+        print("err  yed reader unavailable: %s" % exc, file=sys.stderr)
+        return 1
+    try:
+        doc = read_yed(args.src)
+    except Exception as exc:                                # noqa: BLE001
+        print("err  %s: %s" % (args.src, exc), file=sys.stderr)
+        return 1
+    if not doc.dictionary.expressions:
+        print("err  %s: no expressions, nothing to patch" % args.src, file=sys.stderr)
+        return 1
+    system = bytearray(doc.system_data)
+    struct.pack_into("<I", system, 0, args.vft_dict)
+    for expression in doc.dictionary.expressions:
+        struct.pack_into("<I", system, expression.offset, args.vft_expr)
+    data = build_rsc7(bytes(system), version=doc.version,
+                      graphics_data=doc.graphics_data,
+                      system_flags=doc.system_flags,
+                      graphics_flags=doc.graphics_flags)
+    with open(args.dst, "wb") as fp:
+        fp.write(data)
+    back = read_yed(args.dst)
+    got = {back.dictionary.file_vft} | {e.vft for e in back.dictionary.expressions}
+    if got != {args.vft_dict, args.vft_expr}:
+        print("err  readback mismatch: %s" % ", ".join("0x%08X" % v for v in sorted(got)),
+              file=sys.stderr)
+        return 1
+    print("wrote %s (%d bytes; dict 0x%08X, %d expressions at 0x%08X)" % (
+        args.dst, len(data), back.dictionary.file_vft,
+        len(back.dictionary.expressions), args.vft_expr))
+    return 0
+
+
 def cmd_rpf_defrag(args) -> int:
     targets: list[str] = []
     for path in args.paths:
@@ -278,9 +368,68 @@ def cmd_rpf_defrag(args) -> int:
     return 0 if bad == 0 else 1
 
 
+def cmd_rpf_check(args) -> int:
+    from . import rpf_audit
+    targets: list[str] = []
+    for path in args.paths:
+        if os.path.isdir(path):
+            targets.extend(sorted(glob.glob(os.path.join(path, "**", "*.rpf"), recursive=True)))
+        elif path.lower().endswith(".rpf"):
+            targets.append(path)
+        else:
+            print("err  %s: not an .rpf" % path, file=sys.stderr)
+    if not targets:
+        print("no .rpf files given", file=sys.stderr)
+        return 2
+    payload = []
+    worst = 0
+    import mmap
+    for path in targets:
+        try:
+            size = os.path.getsize(path)
+        except OSError as exc:
+            print("err  %s: %s" % (path, exc), file=sys.stderr)
+            worst = 2
+            continue
+        try:
+            if size == 0:
+                issues = rpf_audit.audit_bytes(b"", label=path, deep=args.deep)
+            else:
+                with open(path, "rb") as fp:
+                    data = mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ)
+                    try:
+                        issues = rpf_audit.audit_bytes(data, label=path, deep=args.deep)
+                    finally:
+                        data.close()
+        except OSError as exc:
+            print("err  %s: %s" % (path, exc), file=sys.stderr)
+            worst = 2
+            continue
+        payload.append({"archive": path, "issues": [
+            {"level": issue.level, "rule": issue.rule, "path": issue.path,
+             "detail": issue.detail, "evidence": issue.evidence}
+            for issue in issues]})
+        for issue in issues:
+            if issue.level == "INFO" and not args.json:
+                continue
+            print(issue.render(), file=sys.stderr if args.json else sys.stdout)
+            if issue.level == "ERROR":
+                worst = max(worst, 1)
+        info_count = sum(1 for i in issues if i.level == "INFO")
+        if not any(i.level != "INFO" for i in issues) and not args.json:
+            if info_count:
+                print("ok  %s  (%d info notice(s) hidden; use --json to see them)"
+                      % (path, info_count))
+            else:
+                print("ok  %s" % path)
+    if args.json:
+        _emit_json(payload, args.json)
+    return worst
+
+
 def cmd_ytd_list(args) -> int:
     try:
-        infos = ytdmod.inspect(args.files, core_dir=args.core_dir, legacy=args.legacy)
+        infos = ytdmod.inspect(args.files, legacy=args.legacy)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -330,7 +479,7 @@ def cmd_mips_check(args) -> int:
 
     if ytd_paths:
         try:
-            infos = ytdmod.inspect(ytd_paths, core_dir=args.core_dir, legacy=args.legacy)
+            infos = ytdmod.inspect(ytd_paths, legacy=args.legacy)
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -397,7 +546,7 @@ def cmd_lite(args) -> int:
             # size twice (measured: "6706754 B -> 6706754 B" for a 21 MB input).
             before_size = os.path.getsize(src)
             written, report = lite.make_lite(src, out_path=out, mode=args.mode, cap=args.cap,
-                                             core_dir=args.core_dir, texconv=args.texconv,
+                                             texconv=args.texconv,
                                              inplace=args.inplace)
         except Exception as exc:  # noqa: BLE001 - report the file, keep the batch going
             failed += 1
@@ -448,7 +597,7 @@ def cmd_gen8to9(args) -> int:
             with open(src, "rb") as fh:
                 raw = fh.read()
             try:
-                _out, action = g89.convert_bytes(raw, src)
+                _out, action, note = g89.convert_bytes(raw, src)
                 problems: list = []
             except (g89.PlaceholderArchive, g89.UnsupportedResource) as exc:
                 results = [g89.ConversionResult(rel=os.path.basename(src), action="skipped",
@@ -456,7 +605,7 @@ def cmd_gen8to9(args) -> int:
             else:
                 results = [g89.ConversionResult(rel=os.path.basename(src), action=action,
                                                 src_size=len(raw), dst_size=len(_out),
-                                                problems=problems)]
+                                                problems=problems, note=note)]
         else:
             results = [g89.convert_file(src, target)]
     else:
@@ -487,11 +636,21 @@ def cmd_gen8to9(args) -> int:
             for problem in item.problems:
                 say(f"  ! {problem}")
         elif item.action == "copied":
-            say(f"ok   {item.rel:32s} copied  {item.src_size} B (RSC7 version unchanged)")
+            if item.note and "conversion failed, source copied unchanged" in item.note:
+                reason = item.note.split(": ", 1)[-1]
+                detail = f"conversion failed, copied as-is: {reason}"
+            elif item.note and "not a convertible type" in item.note:
+                detail = "non-resource, copied as-is"
+            else:
+                detail = "RSC7 version unchanged"
+            say(f"ok   {item.rel:32s} copied  {item.src_size} B ({detail})")
         elif item.action == "placeholder":
             say(f"ok   {item.rel:32s} stub    {item.src_size} B (version byte only)")
         else:
-            say(f"ok   {item.rel:32s} gen9    {item.src_size} B -> {item.dst_size} B")
+            line = f"ok   {item.rel:32s} gen9    {item.src_size} B -> {item.dst_size} B"
+            if item.note:
+                line += f" ({item.note})"
+            say(line)
 
     skipped = counts.get("skipped", 0)
     failed = counts.get("failed", 0) + sum(1 for item in results if item.problems)
@@ -563,7 +722,7 @@ def cmd_mips_fix(args) -> int:
                   % (os.path.basename(path), os.path.getsize(path)))
             continue
         try:
-            final, report = lite.fix_mips(path, out_path=out_path, core_dir=args.core_dir,
+            final, report = lite.fix_mips(path, out_path=out_path,
                                           texconv=args.texconv, inplace=args.inplace)
         except Exception as exc:
             failed += 1
@@ -579,9 +738,9 @@ def cmd_mips_fix(args) -> int:
 
 def cmd_ped_check(args) -> int:
     from . import ped as pedmod
-    # `ped check` parses and audits the resources itself, so it works without
-    # CodeWalker; only `pack` and the legacy `--core-dir` diagnostics need it.
-    core = args.core_dir or ""
+    # `ped check` parses and audits the resources itself; no external toolchain
+    # is involved.
+    core = ""
     targets = _ped_targets(args.paths)
     if not targets:
         print("err  no .ydd / .ymt pairs found", file=sys.stderr)
@@ -607,7 +766,7 @@ def cmd_ped_check(args) -> int:
             print("bad  %-30s %s" % (stem, report.problems[0][:110]))
             for extra in report.problems[1:3]:
                 print("     %s" % extra[:110])
-    print("\n%d PED(s): %d ok, %d with problems" % (len(targets), len(targets) - bad, bad))
+    print("\n%d PED(s): %d ok, %d with fixes" % (len(targets), len(targets) - bad, bad))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(rows, fh, ensure_ascii=False, indent=1)
@@ -617,8 +776,8 @@ def cmd_ped_check(args) -> int:
 
 def cmd_ped_fix(args) -> int:
     from . import ped as pedmod
-    # Like `ped check`: no CodeWalker build required for the repair itself.
-    core = args.core_dir or ""
+    # Like `ped check`: no external toolchain is involved in the repair itself.
+    core = ""
     targets = _ped_targets(args.paths)
     if not targets:
         print("err  no .ydd / .ymt pairs found", file=sys.stderr)
@@ -655,6 +814,77 @@ def cmd_ped_fix(args) -> int:
         return 0
     print("\n%d fixed, %d skipped, %d failed" % (done, skipped, failed))
     return 0 if failed == 0 else 1
+
+
+def _shoe_rows_arg(text: str) -> list[tuple[int, int]]:
+    rows: list[tuple[int, int]] = []
+    for token in (text or "").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        comp, _, draw = token.partition(":")
+        rows.append((int(comp), int(draw or 0)))
+    return rows
+
+
+def cmd_ped_shoes(args) -> int:
+    from . import shoe_audio
+
+    targets = _ped_targets(args.paths)
+    if not targets:
+        print("err  no .ydd / .ymt pairs found", file=sys.stderr)
+        return 2
+    rows_arg = _shoe_rows_arg(args.rows)
+    shoe = 0
+    if args.fix:
+        try:
+            shoe = shoe_audio.parse_shoe(args.fix)
+        except ValueError as exc:
+            print("err  %s" % exc, file=sys.stderr)
+            return 2
+    payload, bad, fixed = [], 0, 0
+    for stem, _ydd, ymt in targets:
+        try:
+            audit = shoe_audio.audit_shoe(ymt)
+        except Exception as exc:                          # noqa: BLE001
+            bad += 1
+            payload.append({"name": stem, "error": str(exc)})
+            print("bad  %-30s %s" % (stem, str(exc)[:200]))
+            continue
+        desc = ", ".join("%s#%d=%s" % (r.slot_name, r.drawbl, r.shoe_name)
+                         for r in audit.shoe_rows) or "(no shoe row)"
+        line = {"name": stem, "ymt": ymt, "rows": audit.to_dict()["rows"],
+                "problems": audit.problems, "notes": audit.notes}
+        print("ok   %-30s %s" % (stem, desc))
+        for note in audit.notes:
+            print("     note %s" % note)
+        for problem in audit.problems:
+            print("     warn %s" % problem)
+        if args.fix:
+            plan = shoe_audio.plan_set_shoe(ymt, shoe, rows_arg or None)
+            line["plan"] = [r.to_dict() for r in plan]
+            for row in plan:
+                print("     plan %s#%d -> %s" % (row.slot_name, row.drawbl,
+                                                 shoe_audio.shoe_name(shoe)))
+            if plan and args.apply:
+                changes = shoe_audio.apply_set_shoe(ymt, shoe, rows_arg or None)
+                fixed += 1
+                line["changes"] = changes
+                print("     wrote %d row(s), backup %s.bak"
+                      % (len(changes), os.path.basename(ymt)))
+            elif not plan:
+                print("     nothing to change")
+        payload.append(line)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+        print("json -> %s" % args.json)
+    if args.fix and not args.apply:
+        print("\ndry run; add --apply to write (a .bak is kept)")
+        return 0 if bad == 0 else 1
+    if args.fix:
+        print("\n%d ped(s) written, %d failed" % (fixed, bad))
+    return 0 if bad == 0 else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -699,8 +929,6 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--xml", required=True, help="the .ytd.xml exported by CodeWalker")
     k.add_argument("--build", required=True, help="folder holding the DDS payloads")
     k.add_argument("--out", default="", help="path of the .ytd to write (default: <work>/packed/<name>.ytd)")
-    k.add_argument("--core-dir", default="",
-                   help="CodeWalker folder holding CodeWalker.Core.dll; auto-detected when omitted")
     k.add_argument("--legacy", action="store_true", help="write gen8 (version 165) instead of gen9")
     k.add_argument("--original", default="", help="copy G9/usage descriptors from this archive")
     k.set_defaults(func=cmd_pack)
@@ -712,7 +940,6 @@ def build_parser() -> argparse.ArgumentParser:
     yl.add_argument("--only", default="", help="only show names containing this substring")
     yl.add_argument("--json", nargs="?", const="-", default="", help=json_help)
     yl.add_argument("--legacy", action="store_true", help="parse as gen8 (165) instead of gen9 (159)")
-    yl.add_argument("--core-dir", default="", help="CodeWalker folder; auto-detected when omitted")
     yl.set_defaults(func=cmd_ytd_list)
 
     li = sub.add_parser("lite", parents=[common],
@@ -725,7 +952,6 @@ def build_parser() -> argparse.ArgumentParser:
     li.add_argument("--out", default="", help="output .ytd, or a folder when several inputs are given")
     li.add_argument("--inplace", action="store_true",
                     help="overwrite each input and keep the previous file as <name>.ytd.bak")
-    li.add_argument("--core-dir", default="", help="CodeWalker folder; auto-detected when omitted")
     li.add_argument("--texconv", default=DEFAULT_TEXCONV, help="path to texconv.exe")
     li.add_argument("--json", nargs="?", const="-", default="", help=json_help)
     li.set_defaults(func=cmd_lite)
@@ -737,14 +963,12 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--all", action="store_true", help="also print the textures that are fine")
     mc.add_argument("--json", nargs="?", const="-", default="", help=json_help)
     mc.add_argument("--legacy", action="store_true", help="parse .ytd as gen8 (165)")
-    mc.add_argument("--core-dir", default="", help="CodeWalker folder; auto-detected when omitted")
     mc.set_defaults(func=cmd_mips_check)
 
     mf = msub.add_parser("fix", help="rebuild the dictionary with full mip chains (keeps a .bak with --inplace)")
     mf.add_argument("paths", nargs="+", help=".ytd files or folders")
     mf.add_argument("--out", default="", help="output .ytd, or a folder for several inputs")
     mf.add_argument("--inplace", action="store_true", help="overwrite each input, keeping <name>.ytd.bak")
-    mf.add_argument("--core-dir", default="", help="CodeWalker folder; auto-detected when omitted")
     mf.add_argument("--texconv", default="", help="path to texconv.exe")
     mf.set_defaults(func=cmd_mips_fix)
 
@@ -753,15 +977,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     pc = psub.add_parser("check", help="report peds whose .ymt does not match the .ydd")
     pc.add_argument("paths", nargs="+", help="ped folders, or a .ydd / .ymt file")
-    pc.add_argument("--core-dir", default="", help="folder holding CodeWalker.Core.dll")
     pc.add_argument("--json", default="", metavar="PATH", help="also write the findings as JSON")
     pc.set_defaults(func=cmd_ped_check)
 
     pf = psub.add_parser("fix", help="repair the .ymt files (keeps a .bak); dry run without --apply")
     pf.add_argument("paths", nargs="+", help="ped folders, or a .ydd / .ymt file")
-    pf.add_argument("--core-dir", default="", help="folder holding CodeWalker.Core.dll")
     pf.add_argument("--apply", action="store_true", help="actually write; otherwise only report the action")
     pf.set_defaults(func=cmd_ped_fix)
+
+    ps = psub.add_parser("shoes", help="audit or set the shoe (footstep) hash in .ymt files")
+    ps.add_argument("paths", nargs="+", help="ped folders, or a .ydd / .ymt file")
+    ps.add_argument("--fix", metavar="SHOE", default="",
+                    help="shoe type to write, e.g. shoe_heels (dry run without --apply)")
+    ps.add_argument("--rows", default="", metavar="COMP:DRAWBL,...",
+                    help="only these ymt rows (default: every lowr/feet row)")
+    ps.add_argument("--apply", action="store_true", help="actually write; keeps a .bak")
+    ps.add_argument("--json", default="", metavar="PATH", help="also write the findings as JSON")
+    ps.set_defaults(func=cmd_ped_shoes)
 
     g_ = sub.add_parser("gen8to9", parents=[common],
                         help="upgrade a gen8 pack to gen9 (YTD re-header, YDD/YFT "
@@ -788,6 +1020,27 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--backup", action="store_true",
                     help="keep <name>.rpf.bak first (skipped above 500 MB)")
     rd.set_defaults(func=cmd_rpf_defrag)
+    rc = rsub.add_parser("check", help="audit an archive for crash signatures (read-only)")
+    rc.add_argument("paths", nargs="+", help=".rpf files or folders")
+    rc.add_argument("--deep", action="store_true",
+                    help="parse resource bodies (yed header/VFT) instead of header-only")
+    rc.add_argument("--json", nargs="?", const="-", default="", help=json_help)
+    rc.set_defaults(func=cmd_rpf_check)
+
+    yd = sub.add_parser("yed", parents=[common],
+                        help="inspect or patch expression dictionaries (.yed)")
+    ysub = yd.add_subparsers(dest="yed_cmd", required=True)
+    yc = ysub.add_parser("check", help="read a .yed and report version, VFTs and warnings")
+    yc.add_argument("path")
+    yc.set_defaults(func=cmd_yed_check)
+    yf = ysub.add_parser("fix", help="rewrite a .yed's runtime VFTs (gen8 file -> gen9 engine)")
+    yf.add_argument("src")
+    yf.add_argument("dst")
+    yf.add_argument("--vft-dict", type=lambda s: int(s, 16), default=0x40700198,
+                    help="dictionary vtable address (default: measured gen9 0x40700198)")
+    yf.add_argument("--vft-expr", type=lambda s: int(s, 16), default=0x4074F320,
+                    help="expression vtable address (default: measured gen9 0x4074F320)")
+    yf.set_defaults(func=cmd_yed_fix)
     return p
 
 
