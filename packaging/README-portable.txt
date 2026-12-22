@@ -1,4 +1,4 @@
-gtav-asset-repair 0.8.8
+gtav-asset-repair 0.8.10
 ======================
 
 Texture, ped and archive repair for GTA V.
@@ -70,7 +70,7 @@ https://github.com/wokken198/gtav-asset-repair/issues
 ================================================================
 
 
-gtav-asset-repair 0.8.8
+gtav-asset-repair 0.8.10
 ======================
 
 GTA V 的贴图、PED 与归档修复工具。

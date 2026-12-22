@@ -32,7 +32,13 @@ MIN_SIDE = 1024
 
 
 
-NORMAL_HINTS = ("_n", "_nrm", "_normal", "normal")
+# Normal-map name hints are matched as tokens, never as bare substrings: the old
+# `"_n" in name` check matched "leather_new_001" (the _n of "new") and sent
+# diffuse/spec colour maps to BC5 in the 2026-12-22 dlcpacks audit.  `bump` is
+# included because e.g. "mirror_bump" is referenced by BumpSampler but was not
+# caught by the old hints.
+NORMAL_TOKENS = ("n", "normal", "normalmap", "nrm", "nrml", "bump", "bumpmap")
+_NORMAL_NAME_RE = re.compile(r"(?:^|_)(?:%s)(?:_|$)" % "|".join(NORMAL_TOKENS))
 KEEP_FORMAT_HINTS = ("script_rt",)
 
 # Already-compressed formats are never re-encoded; only opaque DXT5 -> DXT1.
@@ -137,7 +143,7 @@ def _is_normal(entry: Entry) -> bool:
         return True
     if entry.format.upper() in ("D3DFMT_ATI2", "ATI2", "BC5U", "D3DFMT_BC5"):
         return True
-    return any(hint in name for hint in NORMAL_HINTS)
+    return bool(_NORMAL_NAME_RE.search(name))
 
 
 def _keep_format(entry: Entry) -> bool:
@@ -153,13 +159,20 @@ def _keep_format(entry: Entry) -> bool:
     return entry.usage.upper() in ("SKIPPROCESSING", "DONOTOPTIMIZE", "SCRIPT")
 
 
-def _format_for(entry: Entry, alpha_used: bool, grayscale: bool) -> str:
+def _format_for(entry: Entry, alpha_used: bool) -> str:
     """Option 3: pick the in-game format for this texture.
 
+    The format may only drop channels the texture can afford to lose.  BC4 is
+    one channel and BC5 is two: sending a colour (diffuse/spec) map to either
+    turns a neutral grey into a pure red or yellow because G/B are gone.  So a
+    texture is NEVER declared "single channel" from how its pixels look: neutral
+    grey colour maps went to BC4 and rendered red (lc500, adder `7`).
+
     Measured convention (docs section 5/7): opaque -> BC1 (DXT1), alpha -> BC3
-    (DXT5), normal -> BC5 (ATI2), single-channel grey -> BC4 (ATI1).  Already
-    compressed textures are not re-encoded (only opaque DXT5 drops to DXT1);
-    script_rt render targets are never touched.
+    (DXT5), true normal without alpha -> BC5 (ATI2).  A normal map that carries
+    an alpha channel keeps its original format (BC5 would drop the alpha).
+    Already compressed textures are not re-encoded (only opaque DXT5 drops to
+    DXT1); script_rt render targets are never touched.
     """
     if _keep_format(entry):
         return entry.format
@@ -170,11 +183,11 @@ def _format_for(entry: Entry, alpha_used: bool, grayscale: bool) -> str:
         return entry.format
     if fmt in UNCOMPRESSED_FORMATS:
         if _is_normal(entry):
+            if alpha_used:
+                return entry.format
             return "D3DFMT_ATI2"
         if alpha_used:
             return "D3DFMT_DXT5"
-        if grayscale:
-            return "D3DFMT_ATI1"
         return "D3DFMT_DXT1"
     return entry.format
 
@@ -182,6 +195,9 @@ def _format_for(entry: Entry, alpha_used: bool, grayscale: bool) -> str:
 def plan(entries: Iterable[Entry], mode: str, cap: int = 2048,
          pixels: dict[str, tuple[bool, bool]] | None = None) -> list[Step]:
     """Decide what to do with every texture. `pixels` maps name -> (alpha_used, grayscale).
+
+    `grayscale` is accepted for caller compatibility but is no longer a format
+    selector: neutral grey pixels do not mean the shader reads one channel.
     """
     steps: list[Step] = []
     for entry in entries:
@@ -201,7 +217,7 @@ def plan(entries: Iterable[Entry], mode: str, cap: int = 2048,
             step.new_mips = min(need, entry.mips) if entry.mips > 1 else 1
         if mode == MODE_AGGRESSIVE:
             alpha_used, grayscale = (pixels or {}).get(entry.name, (True, False))
-            fmt = _format_for(entry, alpha_used, grayscale)
+            fmt = _format_for(entry, alpha_used)
             if fmt != entry.format:
                 step.new_format = fmt
                 step.reformat = True
@@ -340,8 +356,20 @@ def read_entries(xml_path: str) -> list[Entry]:
 # --------------------------------------------------------------- pixel probing
 
 def probe_pixels(dds_path: str, png_dir: str, texconv: str, samples: int = 4096) -> tuple[bool, bool]:
-    """Return (alpha_used, grayscale) by decoding the DDS once and sampling it."""
+    """Return (alpha_used, grayscale) from the FULL-RESOLUTION decoded image.
+
+    Alpha used to be decided from a 128x128 thumbnail and a 1-in-N sample of
+    it.  A thumbnail averages a tiny transparent detail into the surrounding
+    opaque pixels: a 1024x1024 light texture with 3162 pixels of alpha 225-249
+    (0.3%) showed min alpha 253 after the thumbnail and was rewritten to BC1,
+    dropping its alpha.  Any alpha value other than 255 now counts as used
+    (the same rule as the format docs).
+
+    Grayscale is still reported for callers but is NOT a format selector any
+    more: a neutral grey colour map still needs its G and B channels.
+    """
     from PIL import Image
+    import numpy as np
 
     dds.decode(png_dir, [dds_path], texconv)
     base = os.path.splitext(os.path.basename(dds_path))[0]
@@ -352,12 +380,13 @@ def probe_pixels(dds_path: str, png_dir: str, texconv: str, samples: int = 4096)
                 png = os.path.join(png_dir, f)
                 break
     im = Image.open(png).convert("RGBA")
-    im.thumbnail((128, 128))
-    pixels = list(im.getdata())
-    step = max(1, len(pixels) // samples)
-    picked = pixels[::step]
-    alpha_used = any(p[3] < 250 for p in picked)
-    grayscale = all(abs(p[0] - p[1]) <= 6 and abs(p[1] - p[2]) <= 6 for p in picked)
+    arr = np.asarray(im)
+    alpha_used = bool((arr[..., 3] < 255).any())
+    rgb = arr[..., :3].astype(np.int16)
+    dev = np.maximum(np.maximum(np.abs(rgb[..., 0] - rgb[..., 1]),
+                                np.abs(rgb[..., 1] - rgb[..., 2])),
+                     np.abs(rgb[..., 0] - rgb[..., 2]))
+    grayscale = bool(int(dev.max()) <= 6)
     return alpha_used, grayscale
 
 

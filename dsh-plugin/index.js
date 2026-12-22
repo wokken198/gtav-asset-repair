@@ -231,7 +231,7 @@ export function apply(ctx) {
 	ctx.tools.register(
 		tool(
 			"gta_ytd_lite",
-			"Shrink the textures inside .ytd files: rescale oversized ones and drop the extra memory, writing the result back to the same folder. Modes: cap (anything longer than the limit is scaled down to it), tier (long edge snaps to 1024/1536/2048), agg (cap at the limit + in-game format rules: opaque to BC1, alpha to BC3, normal to BC5, grey to BC4; already-compressed stays except opaque BC3 to BC1 - test in game). Only textures over 1024 px are resized; script_rt_* / skip-process textures keep their format; with inplace the original becomes .bak.",
+			"Shrink the textures inside .ytd files: rescale oversized ones and drop the extra memory, writing the result back to the same folder. Modes: cap (anything longer than the limit is scaled down to it), tier (long edge snaps to 1024/1536/2048), agg (cap at the limit + in-game format rules: opaque to BC1, alpha to BC3, normal to BC5 - a normal with alpha keeps its format; grey colour maps never go to BC4; already-compressed stays except opaque BC3 to BC1 - test in game). Only textures over 1024 px are resized; script_rt_* / skip-process textures keep their format; with inplace the original becomes .bak.",
 			{
 				files: {
 					type: "array",

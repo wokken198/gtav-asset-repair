@@ -63,7 +63,8 @@ Output is written next to each source file, in a `normals` subfolder. Existing n
    - **Option 2 · Ceiling** (`--mode cap`) — anything above the limit is scaled down; smaller textures are left
      alone. This is the safe default.
    - **Option 3 · Cap + in-game format rules** (`--mode agg`) — ceiling plus format conversion by the measured
-     in-game rule: opaque → BC1, alpha → BC3, normal → BC5, single-channel grey → BC4. Already-compressed
+     in-game rule: opaque → BC1, alpha → BC3, normal → BC5 (a normal with alpha keeps its format); grey
+     colour maps never go to BC4. Already-compressed
      textures are not re-encoded (only opaque BC3 → BC1); `script_rt` and skip-process textures stay
      untouched. Smaller files, but **verify in game**.
 4. `Analyze` shows what you would save without writing anything. `Compress` writes `<name>_lite.ytd`

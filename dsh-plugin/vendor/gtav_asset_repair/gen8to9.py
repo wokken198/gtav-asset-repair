@@ -12,9 +12,11 @@ actually changes, measured on those pairs:
   pointers are re-laid-out, and the pixel payload is copied byte for byte onto
   gen9 page boundaries.  ``sultan.ytd`` converts to 77479 bytes, identical to
   CodeWalker's output (zero differing bytes; see `GEN8-TO-GEN9-NOTES.md` §3).
-* ``.ymt`` / ``.yld``  keep their RSC7 version (2 / 8) and are *byte identical*
-  between the two generations -- 45 .ymt plus 1 .yld compared, all equal -- so
-  they are copied through unchanged.
+* ``.ymt`` / ``.yld``  keep their RSC7 version (2 / 8) and are copied through
+  unchanged.  The earlier "byte identical" comparison was against CodeWalker's
+  converted output (``ped_ingame41_gen8 - to 9``), not native gen9: native gen9
+  differs from gen8 (a different leading VFT in ``.ymt``; 509 of 24576 payload
+  bytes in one ``.yld``).
 * ``.ydd``  goes 165 -> 159 with an entirely different container (one system
   segment, no graphics page) and a re-encoded vertex layout.  fivefury's
   drawable codec does that round trip losslessly: on all 41 vanilla ped

@@ -106,7 +106,7 @@ x64e.rpf 全车辆归档（§10）里 BC1 1734 / BC3 596，其余只有 BC5 43�
 | 不透明（diffuse / spec / gloss / dirt / mask / carbon / ao …） | 无 alpha 用途 | **BC1 (DXT1)** | 4 | 全 19 个车 ytd 里 BC1 105/144、ped 1445/2121；spec/gloss 原版也是 BC1（`KEEP_FORMAT_HINTS` 里的 spec/gloss/dirt/decal/mask 不该是免压理由） |
 | 有 alpha（玻璃、opac、带透明贴花） | 像素 alpha 真有 <255 | **BC3 (DXT5)** | 8 | 车 BC3 34/144、ped 566/2121 |
 | 法线（normal） | `*_nrml / _nrm / _normal / normal` 或材质 BumpSampler | **BC5 (ATI2)**（推荐；比原版主流 BC1 质量更高，不是原版惯例） | 8 | 车按 normal/_n 命名的 31 张：BC1 29 / BC5 2（`generic_leather2_n` 在 carbonizzare/cogcabrio）；ped 571 张：BC1 370 / BC3 92 / A8 98 / BC4 10 / BC5 1（含法线辅图与 hair）。→ 原版法线以 BC1 为主，BC5 只是少数 |
-| 单通道灰度（法线辅图/掩码） | 实际只用 R / A 一个通道 | **BC4**（4bpp）或原样 A8（8bpp） | 4 / 8 | ped 里 BC4 ×10、A8 ×99（另 vehshare 有 A8 ×2，是 4×4 常量图） |
+| 单通道灰度（法线辅图/掩码） | **必须确认 shader 确实只采样 R / A 一个通道**（看采样器 / swizzle；不能只凭“像素是灰的”） | **BC4**（4bpp）或原样 A8（8bpp） | 4 / 8 | ped 里 BC4 ×10、A8 ×99（另 vehshare 有 A8 ×2，是 4×4 常量图）。**反例（2026-12-22 实机）：中性灰的颜色图（DiffuseSampler 按 RGB 读）一旦转 BC4，只剩 R → 玫瑰金 / 纯红（lc500 9 张、adder 内饰 `7`）** |
 | 运行时渲染目标 `script_rt_*` 等 | 名字 `script_rt*`，或 usage/usage_flags 的 render-target 位 | **不动**（原格式 + 原 flags） | — | 运行时写入，不能块压缩 |
 | 已经是对格式（BC1/BC3/BC5/BC7…） | — | **不重压**（除“不透明 BC3→BC1”外都别动） | — | 避免二次损失 |
 | 未压缩 32bpp 特例（字体） | `vehicle_generic_plate_font`，usage 26，256×128，1 mip | **保留原样 A8R8G8B8** | 32 | 原版 vehshare 唯一一张未压缩（§9）；不是通用目标 |
@@ -114,6 +114,9 @@ x64e.rpf 全车辆归档（§10）里 BC1 1734 / BC3 596，其余只有 BC5 43�
 
 - 对照：A8R8G8B8 = 32bpp；BC1 = 4bpp（1/8）、BC3/BC5/BC7 = 8bpp（1/4）、BC4 = 4bpp、A8 = 8bpp。完整 mip 链总字节约 ×4/3。
 - 块压缩在显存中就是压缩后的大小，GPU 纹理单元采样时硬件解码，不走 CPU（见 README 讨论）。
+- **灰度 ≠ 单通道用途（2026-12-22）**：BC4/BC5 只存 1 / 2 个通道，不能拿“像素 R≈G≈B”当单通道的证据；
+  灰的颜色图仍需要 G、B（要不透明灰图 → BC1，带 alpha → BC3）。alpha 也必须读全分辨率（`<255`），
+  缩略图平均会漏掉小面积半透明像素；`*_new_*` 这类含 `_n` 的名字不能判成法线；带 alpha 的法线不乱转 BC5。
 
 ## 6. 哪些结论确定、哪些不确定（务必按这个用）
 
@@ -151,9 +154,12 @@ x64e.rpf 全车辆归档（§10）里 BC1 1734 / BC3 596，其余只有 BC5 43�
 2. **`_format_for` 按用途分**（顺序：先 skip 再判）：
    - `script_rt*` / render-target usage → **跳过**（保持原格式 + flags）。
    - 已是 BC1/BC3/BC5/BC7 → 不动（仅 BC3 且完全不透明 → BC1）。
-   - 未压缩（A8R8G8B8 / …）：法线 → **BC5**（推荐；原版法线多为 BC1，BC5 是更高质量档）；有 alpha → **BC3**；其余 → **BC1**（不是一律 DXT5）。
+   - 未压缩（A8R8G8B8 / …）：法线（且**不带 alpha**）→ **BC5**（推荐；原版法线多为 BC1，BC5 是更高质量档）；
+     有 alpha → **BC3**；其余 → **BC1**（不是一律 DXT5）。带 alpha 的法线保持原格式（BC5 没有 alpha 通道）。
      特例：`vehicle_generic_plate_font`（usage 26、1 mip 字体贴图）原版就是未压缩，保留原样。
-   - 单通道灰度 → BC4（或保持 A8）。
+   - ~~单通道灰度 → BC4~~ **已于 2026-12-22 废止**：只用像素灰度判单通道会把颜色图转成 BC4，
+     实机 lc500 玫瑰金、adder 内饰纯红。灰度颜色图按“不透明 → BC1 / 带 alpha → BC3”走；
+     只有**确认 shader 只采样单通道**的图（已知法线辅图 / 掩码）才允许 BC4。
 3. **`_keep_format` 的 spec/gloss/dirt/decal/mask 移除**（原版这些就是 BC1）；`keep` 只留“运行时渲染目标 / 不懂的格式”。
 4. **`cap 1024` 不要绑进 Option 3**（单独勾选项）；它只影响极少数 >1024 的图，却会掉清晰度。
    原版 vehshare 的 `vehicle_generic_detail2` 就是 2048×2048 BC1（10 mips），原版本身不封顶 1024。
@@ -162,6 +168,9 @@ x64e.rpf 全车辆归档（§10）里 BC1 1734 / BC3 596，其余只有 BC5 43�
    例：felon2.ytd 现行 Option 3 只把 116.5 → 86.2 MiB（只动 9 张：受 size gate 与 keep 规则影响）；
    按现值/用途细化后可到 **20.2 MiB**（80 BC1 + 11 BC3 + 21 BC5 + 1 张 script_rt 保留）。*（该估算按本文件的规则对 felon2.ytd 逐张计算，未转码实测）*
 7. **BC7 只能当可选“高质量”档且需实机测试**（原版实测 0 张 BC7；Enhanced 支持但原版未用）；BC4 只用于确认单通道的图。
+   **2026-12-22 已改 `lite.py`**：灰度→BC4 删除；`_is_normal` 由子串改为 token 匹配（`leather_new_*` / `carpet_new_*`
+   不再被当法线转 BC5）；alpha 判定改全分辨率 `<255`（缩略图平均会漏掉 `lc500_LIGHT` 的 0.3% 半透明像素）；
+   带 alpha 的法线保持原格式；`bump` 名字纳入法线 token。回归见 `tests/test_lite.py`。
 
 ## 8. 附：数据快照（2026-12-22，fivefury 只读扫）
 

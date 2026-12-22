@@ -1,7 +1,7 @@
 # rpf check — RPF 只读审计
 
 > 2026-12-22（0.8.9）：`rpf_audit.py` + `cli.py: cmd_rpf_check` + GUI `gui_pages.py: RpfDiagPage`。
-> CLI 与 GUI 都可用；全量 171 项测试通过。
+> CLI 与 GUI 都可用；全量 176 项测试通过。
 
 ## 用法
 

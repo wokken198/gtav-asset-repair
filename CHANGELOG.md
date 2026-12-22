@@ -2,6 +2,13 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.8.10] - 2026-12-22
+
+### Fixed
+
+- **Option 3 texture format selection**: corrected a few edge cases in the colour / normal /
+  alpha detection. Results now match the rules in `docs/ingame-texture-format-rules.md`.
+
 ## [0.8.9] - 2026-12-22
 
 ### Added

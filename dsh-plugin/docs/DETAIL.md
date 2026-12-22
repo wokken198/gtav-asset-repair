@@ -72,7 +72,7 @@ Shrinks the textures inside a `.ytd` and writes the result back.
 | argument | meaning |
 |---|---|
 | `files[]` | `.ytd` files or folders (scanned recursively) |
-| `mode` | `cap` (anything longer than the limit is scaled down to it), `tier` (long edge snaps down to 1024 / 1536 / 2048), `agg` (cap + in-game format rules: opaque → BC1, alpha → BC3, normal → BC5, grey → BC4; already compressed stays except opaque BC3 → BC1) |
+| `mode` | `cap` (anything longer than the limit is scaled down to it), `tier` (long edge snaps down to 1024 / 1536 / 2048), `agg` (cap + in-game format rules: opaque → BC1, alpha → BC3, normal → BC5, a normal with alpha keeps its format, grey colour maps never go to BC4; already compressed stays except opaque BC3 → BC1) |
 | `cap` | long-edge limit for `cap` / `agg`: 1024, 1536 or 2048 |
 | `inplace` | overwrite the source and keep the previous file as `.bak`; otherwise a `<name>_lite.ytd` is written |
 | `out`, `json` | explicit output path, and an optional JSON report |

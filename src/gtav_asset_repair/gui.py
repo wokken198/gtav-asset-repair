@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.8.9"
+VERSION = "0.8.10"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -200,12 +200,13 @@ LANG = {
         "mode.agg": "Option 3 \u00b7 Cap + in-game format rules",
         "mode.cap.desc": "Longer than {cap} \u2192 scaled down to {cap}; smaller textures stay untouched.",
         "mode.tier.desc": "The long edge drops to the closest of 1024 / 1536 / 2048 below it.",
-        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5, grey → BC4; compressed stay (opaque BC3 → BC1); script_rt untouched.",
+        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5 (normal with alpha keeps its format); grey colour maps never go to BC4; compressed stay (opaque BC3 → BC1); script_rt untouched.",
         "help.ytd": (
             "Cap - anything longer than the limit is scaled down to it.\n"
             "Tier - the long edge snaps to 1024 / 1536 / 2048.\n"
             "Option 3 - Cap, plus in-game format rules: opaque -> BC1, alpha -> BC3,\n"
-            "normal -> BC5, single-channel grey -> BC4. Already-compressed textures are\n"
+            "normal -> BC5 (normal with alpha keeps its format). Grey colour maps are\n"
+            "not single-channel and never go to BC4. Already-compressed textures are\n"
             "not re-encoded (opaque BC3 -> BC1 only); script_rt targets stay as they are.\n"
             "Resized mip chains stop when the short side reaches 4 (same rule as Mip check).\n"
             "Test the result in game."
@@ -407,12 +408,13 @@ LANG = {
         "mode.agg": "方式 3 · 封顶 + 按游戏规律转格式",
         "mode.cap.desc": "超过 {cap} \u2192 缩到 {cap}；更小的贴图不动。",
         "mode.tier.desc": "长边就近下调到 1024 / 1536 / 2048。",
-        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5，单通道灰度 → BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 不动。",
+        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 不动。",
         "help.ytd": (
             "上限：长边超过限制就压到限制。\n"
             "档位：长边就近落到 1024 / 1536 / 2048。\n"
             "方式 3：在上限基础上按游戏规律转格式——不透明→BC1，带 alpha→BC3，\n"
-            "法线→BC5，单通道灰度→BC4；已压缩的不重压（仅不透明 BC3→BC1）；script_rt 不动。\n"
+            "法线→BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；\n"
+            "已压缩的不重压（仅不透明 BC3→BC1）；script_rt 不动。\n"
             "缩放后的 mip 也按游戏规律生成（短边到 4 就停，与 MIP 检查一致）。压完请进游戏验证。"
         ),
         "files": "文件",

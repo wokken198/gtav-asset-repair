@@ -3,6 +3,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
@@ -108,10 +109,34 @@ class PlanTest(unittest.TestCase):
                           "agg", 1024, pixels={"body_any": (False, False)})
         self.assertEqual(steps[0].new_format, "D3DFMT_ATI2")
 
-    def test_uncompressed_grey_becomes_bc4(self):
+    def test_uncompressed_grey_stays_three_channel(self):
+        # Neutral grey colour maps still need G and B: BC4 turned lc500 and the
+        # adder interior pure red.  A grey opaque map is BC1, never BC4.
         steps = lite.plan([entry(name="mask_any", fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
                           pixels={"mask_any": (False, True)})
-        self.assertEqual(steps[0].new_format, "D3DFMT_ATI1")
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
+
+    def test_new_in_a_name_is_not_a_normal_map(self):
+        # "leather_new_001" contains "_n" (the n of "new") and was sent to BC5
+        # by the old substring hints although it is a DiffuseSampler map.
+        steps = lite.plan([entry(name="leather_new_001", fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={"leather_new_001": (False, False)})
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
+        self.assertFalse(lite._is_normal(entry(name="leather_new_001", fmt="D3DFMT_A8R8G8B8")))
+
+    def test_normal_name_is_matched_by_token_not_substring(self):
+        for nm in ("body_n", "body_n_001", "uppr_normal_001_mb1", "tire_nrml",
+                   "mirror_bump", "normal_bump"):
+            self.assertTrue(lite._is_normal(entry(name=nm, fmt="D3DFMT_A8R8G8B8")), nm)
+        for nm in ("body", "leather_new_001", "carpet_new_001w", "new_spec"):
+            self.assertFalse(lite._is_normal(entry(name=nm, fmt="D3DFMT_A8R8G8B8")), nm)
+
+    def test_normal_with_alpha_keeps_its_format(self):
+        # BC5 has no alpha channel: a normal map that carries alpha must not be
+        # converted (6 lexlfa10 normal maps had real alpha in the baseline).
+        steps = lite.plan([entry(name="body_n", fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={"body_n": (True, False)})
+        self.assertFalse(steps[0].reformat)
 
     def test_script_rt_is_never_reformatted(self):
         steps = lite.plan([entry(name="script_rt_dials_x", width=1024, height=512,
@@ -199,6 +224,40 @@ class ReportHeaderTest(unittest.TestCase):
         self.assertIn("2.0 MB", line)
         self.assertIn("1.0 MB", line)
         self.assertIn("-50%", line)
+
+
+class ProbePixelsTest(unittest.TestCase):
+    """probe_pixels must read alpha at full resolution (no 128 px thumbnail)."""
+
+    def _probe(self, im):
+        # mkstemp creates the file itself; a freshly mkdtemp()'d subdirectory is
+        # not writable under some sandboxes.
+        fd, png = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        self.addCleanup(os.unlink, png)
+        im.save(png)
+        dds = png[:-4] + ".dds"
+
+        def fake_decode(png_dir, files, texconv):
+            return None
+
+        with mock.patch.object(lite.dds, "decode", fake_decode):
+            return lite.probe_pixels(dds, os.path.dirname(png), "")
+
+    def test_a_single_alpha_254_pixel_is_seen(self):
+        from PIL import Image
+        im = Image.new("RGBA", (256, 256), (40, 40, 40, 255))
+        im.putpixel((0, 0), (40, 40, 40, 254))
+        alpha_used, gray = self._probe(im)
+        self.assertTrue(alpha_used)
+        self.assertTrue(gray)
+
+    def test_opaque_is_not_alpha_used(self):
+        from PIL import Image
+        im = Image.new("RGBA", (64, 64), (40, 40, 40, 255))
+        alpha_used, gray = self._probe(im)
+        self.assertFalse(alpha_used)
+        self.assertTrue(gray)
 
 
 if __name__ == "__main__":
