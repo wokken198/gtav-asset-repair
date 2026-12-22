@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.8.8"
+VERSION = "0.8.9"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -42,7 +42,7 @@ LANG = {
         "tagline": "Enhanced & Legacy textures",
         "nav.ped": "Ped repair (YMT)",
     "nav.normal": "Normal maps (DDS)",
-        "nav.mip": "Mip check (DDS/YTD)",
+        "nav.mip": "Mip check (YTD)",
         "nav.rpf": "Defragment (RPF)",
         "nav.rpfdiag": "RPF diagnosis (RPF)",
         "nav.ytd": "Textures (YTD)",
@@ -53,7 +53,7 @@ LANG = {
         "page.normals.sub": "Generate normal maps for vehicle badges from .dds files or entire folders. Features tunable parameters; outputs are saved next to the source files.",
         "report": "Report",
         "page.mips.title": "Mipmap check & fill",
-        "page.mips.sub": "Detects missing mip levels and auto-fills the chain. Fixes distant shimmer/moire and cuts render cost. Original .ytd/.dds backed up as a .bak file.",
+        "page.mips.sub": "Checks .ytd dictionaries only. Fills missing mip levels by the in-game rule: the chain runs until the short side reaches 4; 1-mip badges/dials and script_rt targets are skipped. Original .ytd backed up as a .bak file.",
         "page.ytd.title": "Texture compression",
         "page.ytd.sub": "Batch-compress textures within .ytd files and save them to the original folder. The original files are backed up as .bak.",
         "page.convert.title": "Gen8 → Gen9 conversion",
@@ -140,22 +140,23 @@ LANG = {
     "ped.checking": "正在检查 {name} ...",
     "page.rpf.title": "Defragment (RPF)",
     "page.rpf.sub": "Rebuilds the RPF archive, arranges valid resources contiguously, rewrites the directory table, removes internal gaps left by deleted entries and reclaims that space on disk. Unencrypted child RPFs are also recursively defragmented.",
-    "mips.files": "Files",
-        "mips.add": "Add DDS / YTD",
+        "mips.files": "YTD files",
+        "mips.add": "Add YTD",
         "mips.add_dir": "Add folder",
         "mips.check": "Check",
         "mips.clear": "Clear",
-        "mips.empty": "nothing to check: add files first",
-        "mips.done": "checked {n} texture(s): {bad} incomplete, {ok} ok",
+        "mips.empty": "nothing to check: add .ytd files first",
+        "mips.done": "checked {n} YTD: {bad} need mip fill, {ok} ok",
         "mips.all": "Select all",
         "mips.none": "Select none",
         "mips.count": "{n} / {m} selected",
-        "mips.f_skip": "Deselect: hair / alpha",
-        "mips.fix": "Fix selected",
-        "mips.pick": "click a red file to select it",
-        "mips.fix_none": "select at least one red file",
-        "mips.fixed": "fixed {n} texture(s) -> {out}",
+        "mips.fix": "Fill selected",
+        "mips.pick": "select at least one YTD",
+        "mips.fix_none": "select at least one YTD first",
+        "mips.fixed": "filled {n} YTD file(s)",
         "mips.clean": "no file needs more mips",
+        "mips.not_written": "not written: {detail}",
+        "mips.unicode_item": "{name} (texture name has non-ASCII bytes)",
         "rpf.files": "RPF archives",
         "rpf.start": "Defrag RPF",
         "rpf.stop": "Stop",
@@ -181,17 +182,10 @@ LANG = {
         "state.scanning": "reading dictionaries...",
         "state.analyzing": "analysing...",
         "state.compressing": "compressing...",
-        "mips.filter": "Filter",
-        "mips.f_long": "Select: long edge >= 1024 and missing 3+ mips",
-        "mips.f_raw": "Select: uncompressed formats",
-        "mips.f_mid": "Select: long edge 512-1024",
-        "mips.f_alpha": "skip hair/alpha textures",
         "mips.c_sel": "",
         "mips.c_file": "File",
-        "mips.c_tex": "Texture",
-        "mips.c_size": "Size",
-        "mips.c_fmt": "Format",
-        "mips.c_mips": "Mips",
+        "mips.c_tex": "Textures",
+        "mips.c_mips": "Missing mips",
         "ytd.limit": "Long edge",
         "ytd.limit_off": "tier mode ignores this",
         "ytd.add_dir": "Add folder",
@@ -199,18 +193,22 @@ LANG = {
         "ytd.file": "files   {before:.1f} MB -> {after:.1f} MB  ({pct}%)",
         "ytd.done": "done: {done} written, {failed} failed, {skipped} skipped",
         "ytd.disk_note": "saves VRAM and load time; disk space comes back only after the .rpf is repacked (defrag)",
+        "ytd.est_note": "estimate: the file figure is scaled from the texture payload ratio; the size after writing prevails.",
+        "ytd.fail_note": "failed files were left unchanged; see the report above for the reason.",
         "mode.cap": "Option 2 \u00b7 Cap at the limit",
         "mode.tier": "Option 1 \u00b7 Size down to nearest preset tier",
-        "mode.agg": "Option 3 \u00b7 Auto reformat (test in game)",
+        "mode.agg": "Option 3 \u00b7 Cap + in-game format rules",
         "mode.cap.desc": "Longer than {cap} \u2192 scaled down to {cap}; smaller textures stay untouched.",
         "mode.tier.desc": "The long edge drops to the closest of 1024 / 1536 / 2048 below it.",
-        "mode.agg.desc": "Cap textures at {cap} + format swaps: uncompressed → DXT5, opaque DXT5 → DXT1.",
+        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5, grey → BC4; compressed stay (opaque BC3 → BC1); script_rt untouched.",
         "help.ytd": (
             "Cap - anything longer than the limit is scaled down to it.\n"
             "Tier - the long edge snaps to 1024 / 1536 / 2048.\n"
-            "Aggressive - Cap, plus format swaps: uncompressed -> DXT5,\n"
-            "opaque DXT5 -> DXT1. Textures under 1024 px are left alone,\n"
-            "normal and spec maps keep their format. Test the result in game."
+            "Option 3 - Cap, plus in-game format rules: opaque -> BC1, alpha -> BC3,\n"
+            "normal -> BC5, single-channel grey -> BC4. Already-compressed textures are\n"
+            "not re-encoded (opaque BC3 -> BC1 only); script_rt targets stay as they are.\n"
+            "Resized mip chains stop when the short side reaches 4 (same rule as Mip check).\n"
+            "Test the result in game."
         ),
         "files": "Files",
         "params": "Parameters",
@@ -272,12 +270,12 @@ LANG = {
         ),
     },
     "zh": {
-        "mips.skip_note": "脚本渲染目标贴图（script_rt_*）默认跳过，不补 mip",
+        "mips.skip_note": "script_rt_* 与 1 mip 的徽标/仪表贴图默认跳过，不补 mip",
         "help.script_rt": "script_rt_* 是游戏运行时写入的渲染目标（仪表盘、车载屏幕、镜头画面）。\n它们的 mip 链由渲染目标尺寸决定，人为补齐会让动态画面变糊甚至崩溃，所以工具一律不动它们，它们会一直显示为“缺”，属于正常。",
         "tagline": "增强版 & 旧版贴图",
         "nav.ped": "PED 修复（YMT）",
     "nav.normal": "法线生成（DDS）",
-        "nav.mip": "MIP 检查（YTD/DDS）",
+        "nav.mip": "MIP 检查（YTD）",
         "nav.rpf": "Defragment (RPF)",
         "nav.rpfdiag": "RPF 诊断（RPF）",
         "nav.ytd": "纹理压缩（YTD）",
@@ -288,7 +286,7 @@ LANG = {
         "page.normals.sub": "处理 .dds 文件或整个文件夹（支持参数调整）；为车辆徽章生成法线贴图，并将其保存在源文件同级目录下。",
         "report": "报告",
         "page.mips.title": "Mipmap 校验与补全",
-        "page.mips.sub": "自动检测缺失的 mip 层级并填充链——修复远处的闪烁和摩尔纹，并降低渲染开销；原 .ytd/.dds 文件将备份为 .bak 文件。",
+        "page.mips.sub": "只检查 .ytd 字典：按游戏规律补齐缺失的 mip——短边到 4 就停；1 mip 的徽标/仪表等专用图与 script_rt 跳过。原 .ytd 将备份为 .bak 文件。",
         "page.ytd.title": "纹理压缩",
         "page.ytd.sub": "批量缩小 .ytd 文件内的纹理，并将其保存回原文件夹；原文件将备份为 .bak 文件。",
         "page.convert.title": "Gen8 → Gen9 转换",
@@ -349,22 +347,23 @@ LANG = {
         "convert.act.failed": "失败",
         "page.rpf.title": "Defragment (RPF)",
         "page.rpf.sub": "重建RPF归档，把有效资源连续排布并重写目录，剔除条目遗留的内部空洞并还给磁盘。未加密的子RPF也会递归一并清理碎片。",
-        "mips.files": "文件",
-        "mips.add": "添加 DDS / YTD",
+        "mips.files": "YTD 文件",
+        "mips.add": "添加 YTD",
         "mips.add_dir": "添加文件夹",
         "mips.check": "开始检查",
         "mips.clear": "清空",
-        "mips.empty": "先添加文件",
-        "mips.done": "检查完成：{n} 张，{bad} 张缺 mip，{ok} 张正常",
+        "mips.empty": "先添加 .ytd 文件",
+        "mips.done": "检查完成：{n} 个 YTD，{bad} 个缺 mip，{ok} 个正常",
         "mips.all": "全选",
         "mips.none": "全不选",
         "mips.count": "已选 {n} / {m}",
-        "mips.f_skip": "不勾选：毛发/alpha",
         "mips.fix": "补齐选定",
-        "mips.pick": "点一下标红的文件即可勾选",
-        "mips.fix_none": "先勾选至少一个标红的文件",
-        "mips.fixed": "补齐完成：{n} 张 -> {out}",
+        "mips.pick": "请先勾选至少一个 YTD",
+        "mips.fix_none": "请先勾选至少一个 YTD",
+        "mips.fixed": "补齐完成：{n} 个 YTD 文件",
         "mips.clean": "没有需要补 mip 的文件",
+        "mips.not_written": "未写入：{detail}",
+        "mips.unicode_item": "{name}（贴图名含非 ASCII 字节）",
         "rpf.files": "RPF 档案",
         "rpf.start": "Defrag RPF",
         "rpf.stop": "停止",
@@ -390,17 +389,10 @@ LANG = {
         "state.scanning": "正在读取字典…",
         "state.analyzing": "分析中…",
         "state.compressing": "压缩中…",
-        "mips.filter": "筛选",
-        "mips.f_long": "勾选：长边 ≥1024 且缺口 ≥3",
-        "mips.f_raw": "勾选：未压缩格式",
-        "mips.f_mid": "勾选：长边 512–1024",
-        "mips.f_alpha": "跳过毛发/透明类",
         "mips.c_sel": "",
         "mips.c_file": "文件",
-        "mips.c_tex": "贴图",
-        "mips.c_size": "尺寸",
-        "mips.c_fmt": "格式",
-        "mips.c_mips": "Mip",
+        "mips.c_tex": "贴图数",
+        "mips.c_mips": "缺 mip",
         "ytd.limit": "长边上限",
         "ytd.limit_off": "归档模式不使用此上限",
         "ytd.add_dir": "添加文件夹",
@@ -408,17 +400,20 @@ LANG = {
         "ytd.file": "文件  {before:.1f} MB -> {after:.1f} MB  ({pct}%)",
         "ytd.done": "完成：写入 {done} 个，失败 {failed} 个，跳过 {skipped} 个",
         "ytd.disk_note": "省下的是显存与载入时间；磁盘空间要等 .rpf 重新整理（defrag）后才释放",
+        "ytd.est_note": "估算：文件大小按纹理数据字节比例折算，写入后的实际结果为准。",
+        "ytd.fail_note": "失败的文件未改动，原因见上方报告。",
         "mode.cap": "\u65b9\u5f0f 2 \u00b7 \u5c01\u9876\u5230\u4e0a\u9650",
         "mode.tier": "\u65b9\u5f0f 1 \u00b7 \u5c31\u8fd1\u964d\u6863",
-        "mode.agg": "\u65b9\u5f0f 3 \u00b7 \u81ea\u52a8\u91cd\u683c\u5f0f\u5316\uff08\u8bf7\u8fdb\u6e38\u620f\u9a8c\u8bc1\uff09",
+        "mode.agg": "方式 3 · 封顶 + 按游戏规律转格式",
         "mode.cap.desc": "超过 {cap} \u2192 缩到 {cap}；更小的贴图不动。",
         "mode.tier.desc": "长边就近下调到 1024 / 1536 / 2048。",
-        "mode.agg.desc": "将纹理尺寸上限设为 {cap}，并进行格式转换：未压缩 → DXT5，不透明 DXT5 → DXT1。",
+        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5，单通道灰度 → BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 不动。",
         "help.ytd": (
             "上限：长边超过限制就压到限制。\n"
             "档位：长边就近落到 1024 / 1536 / 2048。\n"
-            "激进：在上限基础上再改格式（未压缩→DXT5、不透明 DXT5→DXT1）。\n"
-            "小于 1024 一律不动；法线与 spec 类不改格式。压完请进游戏验证。"
+            "方式 3：在上限基础上按游戏规律转格式——不透明→BC1，带 alpha→BC3，\n"
+            "法线→BC5，单通道灰度→BC4；已压缩的不重压（仅不透明 BC3→BC1）；script_rt 不动。\n"
+            "缩放后的 mip 也按游戏规律生成（短边到 4 就停，与 MIP 检查一致）。压完请进游戏验证。"
         ),
         "files": "文件",
         "params": "参数",
@@ -583,27 +578,33 @@ LANG["zh"].update({k: v for k, v in PED_TEXT["zh"].items()})
 RPFDIAG_TEXT = {
     "en": {
         "page.rpfdiag.title": "RPF diagnosis (RPF)",
-        "page.rpfdiag.sub": "Read-only structural check of .rpf archives. Checks: missing or wrong RSC7 headers on resource entries (CodeWalker writes), broken compression streams (OpenIV / CW rewrites), entry offsets that run past the archive (>= 16 MiB resources), encrypted directories (reported and skipped), and with deep scan the YED tables (VFT, expression count, plain file storage is normal). Nothing is modified.",
+        "page.rpfdiag.sub": "Read-only structural check of .rpf archives. Checks: missing or wrong RSC7 headers on resource entries (CodeWalker writes), broken compression streams (OpenIV / CW rewrites), entry offsets that run past the archive (>= 16 MiB resources), encrypted directories (reported and skipped), and with deep scan the YED tables (VFT, expression count) and YFT collision octants (empty octant entries / out-of-range indices are reported as WARN; slow; plain file storage is normal). Nothing is modified.",
         "rpfdiag.files": "Archives",
         "rpfdiag.report": "Report",
         "rpfdiag.start": "Diagnose",
-        "rpfdiag.deep": "Deep scan (YED)",
+        "rpfdiag.deep": "Deep scan (YED + YFT)",
         "rpfdiag.need": "add an .rpf archive first",
         "rpfdiag.running": "diagnosing ...",
         "rpfdiag.show_info": "Show notes (INFO)",
         "rpfdiag.hidden": "... {n} INFO line(s) hidden - tick the notes box to list them",
+        "rpfdiag.summary": "{archives} archive(s): {errors} error(s), {warnings} warning(s), {notes} note(s)",
+        "rpfdiag.entries": "{name}  ({count} entries)",
+        "rpfdiag.ok": "  OK",
     },
     "zh": {
         "page.rpfdiag.title": "RPF 诊断（RPF）",
-        "page.rpfdiag.sub": "只读检查 .rpf 结构。检查项：资源条目的 RSC7 头缺失或错误（CodeWalker 写入）、压缩流损坏（OpenIV / CW 重写）、条目越界（≥16 MiB 资源头）、加密目录（只报告并跳过）、深度扫描 YED 表（VFT、表达式数量；普通文件裸存储属正常）。不会修改任何文件。",
+        "page.rpfdiag.sub": "只读检查 .rpf 结构。检查项：资源条目的 RSC7 头缺失或错误（CodeWalker 写入）、压缩流损坏（OpenIV / CW 重写）、条目越界（≥16 MiB 资源头）、加密目录（只报告并跳过）、深度扫描 YED 表（VFT、表达式数量）和 YFT 碰撞八分位（octant 空项 / 索引越界，报 WARN，较慢；普通文件裸存储属正常）。不会修改任何文件。",
         "rpfdiag.files": "RPF 文件",
         "rpfdiag.report": "报告",
         "rpfdiag.start": "诊断",
-        "rpfdiag.deep": "深度扫描（YED）",
+        "rpfdiag.deep": "深度扫描（YED + YFT）",
         "rpfdiag.need": "先添加 .rpf 文件",
         "rpfdiag.running": "诊断中……",
         "rpfdiag.show_info": "显示提示（INFO）",
         "rpfdiag.hidden": "……已隐藏 {n} 条 INFO 提示，勾选“显示提示”可查看",
+        "rpfdiag.summary": "{archives} 个档案：{errors} 个错误，{warnings} 个警告，{notes} 条提示",
+        "rpfdiag.entries": "{name}  （{count} 个条目）",
+        "rpfdiag.ok": "  OK",
     },
 }
 for _lang, _items in RPFDIAG_TEXT.items():
@@ -1984,7 +1985,7 @@ class App(tk.Tk):
         sub = tk.Label(titles, text="", bg=self.c("bg"), fg=self.c("faint"), font=_font(10),
                        justify="left", anchor="w", wraplength=int(840 * self.sx))
         self.sub = sub
-        sub.configure(height=2, anchor="nw", justify="left")
+        sub.configure(height=0, anchor="nw", justify="left")
         sub.pack(anchor="w", pady=(2, 0), fill="x")
         self.style_widget(sub, "bg", "faint")
         titles.bind("<Configure>", self._fit_sub)

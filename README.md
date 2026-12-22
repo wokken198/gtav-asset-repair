@@ -24,7 +24,7 @@ run `gtav-asset-repair.exe`. No Python needed, `texconv.exe` is bundled.
 
 Jump to: [Convert Gen8→9](#1-convert-gen89) ·
 [Normal maps](#2-normal-maps-dds) · [Texture compression](#3-texture-compression-ytd) ·
-[Mip check](#4-mip-check-ytddds) · [Ped repair](#5-ped-repair-ymt) · [Defrag](#6-defrag-rpf) ·
+[Mip check](#4-mip-check-ytd) · [Ped repair](#5-ped-repair-ymt) · [Defrag](#6-defrag-rpf) ·
 [RPF diagnosis](#7-rpf-diagnosis) ·
 [Install](#install) · [Quick start](#quick-start) · [CLI](#cli) · [Safety](#safety-rules) ·
 [Limits](#known-limits) · [中文](#中文简介)
@@ -36,10 +36,10 @@ Jump to: [Convert Gen8→9](#1-convert-gen89) ·
 | **Convert Gen8→9** | rebuild Legacy `.ytd` / `.ydd` / `.yft` in the gen9 layout, copy `.ymt` / `.yld` unchanged, raise `.yed` to the gen9 vtables |
 | **Normal maps (DDS)** | badge diffuse → tangent-space normal map, with strength / blur / alpha weight |
 | **Textures (YTD)** | shrink the textures inside a `.ytd`, keep the source |
-| **Mip check (YTD/DDS)** | report short mip chains, then rebuild the archive with full ones |
+| **Mip check (YTD)** | one row per `.ytd`: count short mip chains, then fill the dictionary by the in-game rule |
 | **Ped repair (YMT)** | check `.ymt` against its `.ydd`, correct the drift; select a ped for its details and shoe hash |
 | **Defrag (RPF)** | rewrite an `.rpf` so its payload is contiguous again, reclaiming the space left by replaced files |
-| **RPF diagnosis** | read-only crash scan of `.rpf` archives: wrong/missing RSC7 headers, broken streams, oversize entries, deep YED tables |
+| **RPF diagnosis** | read-only crash scan of `.rpf` archives: wrong/missing RSC7 headers, broken streams, oversize entries, deep YED tables and YFT collision octants (WARN) |
 
 ### 1. Convert Gen8→9
 
@@ -106,18 +106,18 @@ the light like the original. Parameter maths and the G-channel trap: [docs/pitfa
 
 Shrink the textures inside a `.ytd`, keeping the source.
 
-![the texture page after compressing seven dictionaries: 71% less video memory, 34% smaller on disk](docs/images/app-compress.png)
+![the texture page after compressing seven dictionaries](docs/images/app-compress.png)
 
 `Analyze` reads only the RSC7 headers and tells you what you would reclaim before anything is written;
 `Compress` writes `<name>_lite.ytd` beside the source (`--inplace` on the CLI rewrites and keeps a
-`.bak`). Three modes: cap anything over the limit, snap to the nearest 1024/1536/2048 tier, or also
-swap uncompressed → DXT5 and opaque DXT5 → DXT1. `script_rt_*`, normal and spec maps keep their format,
-and nothing under 1024 px is touched.
+`.bak`). Three modes: cap anything over the limit, snap to the nearest 1024/1536/2048 tier, or cap +
+reformat by the in-game rule: opaque → BC1, alpha → BC3, normal → BC5, single-channel grey → BC4.
+Compressed textures are not re-encoded (only an opaque BC3 becomes BC1); `script_rt` / skip-process
+textures keep their format, and only textures over 1024 px are resized.
 
 | pass | before | after | delta |
 |---|---|---|---|
-| 10 ped/vehicle `.ytd` (3 Legacy + 7 Enhanced), capped to 1024 | 2092 MB VRAM | 758 MB VRAM | **−64%** |
-| same run, file size | 155.2 MB | 70.4 MB | **−55%** |
+| 10 ped/vehicle `.ytd` (3 Legacy + 7 Enhanced), capped to 1024, file size | 155.2 MB | 70.4 MB | **−55%** |
 | gen8 ped `.ytd`, 2048² textures capped to 1024 | 21.4 MB | 6.8 MB | **−68%** |
 | 16-texture 2048² ped `.ytd`, rescaled to 1536 | 16.6 MB | 10.6 MB | **−36%** |
 | 386 vehicles / 796 badge textures, rebuilt at 256 DXT5 with full mips | 65.4 MB | 44.1 MB | **−33%** |
@@ -126,17 +126,17 @@ and nothing under 1024 px is touched.
 > become real after the archive holding those files is repacked — an `.rpf` keeps the old bytes as empty
 > space until it is defragmented. That is what page 6 does.
 
-### 4. Mip check (YTD/DDS)
+### 4. Mip check (YTD)
 
-Report short mip chains, then rebuild the archive with full ones.
+Fill short mip chains in `.ytd` dictionaries by the in-game rule.
 
 ![the mip page: 632 textures scanned across seven dictionaries, 486 chains short](docs/images/app-mips.png)
 
 A texture whose chain stops early shimmers and moirés as soon as the camera moves — it is the single
 most common reason a modded car looks noisy at distance while vanilla cars nearby look calm. `Check`
-lists every chain and flags the short ones; `Fix selected` rebuilds them with full chains and keeps a
-`.bak`. `script_rt_*` render targets are skipped on purpose: their chain belongs to the game, not to the
-file.
+lists one row per dictionary with its short-chain count; select a file and `Fill selected` rebuilds it
+by the measured rule — the chain stops when the short side reaches 4 (1024² → 9 levels, 256×128 → 6,
+4×4 → 1). 1-mip badges/dials and `script_rt_*` render targets are left alone; a `.bak` is kept.
 
 ### 5. Ped repair (YMT)
 
@@ -170,13 +170,21 @@ of their size while still parsing). The report says how many children were left 
 
 Read-only scan of `.rpf` archives for the byte patterns a crash leaves behind.
 
-A crash caused by a damaged resource never prints a useful name: the game simply dies. This page reads
-the archive directory and reports, per entry, what can be proven from the bytes — a resource entry
-without an RSC7 header (the signature of a CodeWalker write), a compression stream that does not
-decompress, an entry whose payload runs past the archive (the ≥16 MiB header quirk), an encrypted
-directory (reported, then skipped: it is a legitimate format the tool cannot decode), and with
-`Deep scan` the YED expression tables. Archives with nothing wrong print a single `OK` line; the
-corner summary stays numeric. Nothing is written; a run can only tell you where the damage is.
+![the RPF diagnosis page after a deep scan: four YFT-OCTANT-EMPTY warnings in the report](docs/images/app-rpfdiag.png)
+
+This page reads the archive directory and reports, per entry, what the bytes prove: a resource
+entry without an RSC7 header (the signature of a CodeWalker write), a compression stream that
+does not decompress, an entry whose payload runs past the archive, or an encrypted directory
+(reported, then skipped). With `Deep scan` on, it also reads the YED expression tables and the
+YFT collision octants.
+
+A YFT physics bound whose octant map has an empty octant, or an item outside the vertex array,
+gets a `YFT-OCTANT-EMPTY` / `YFT-OCTANT-BADIDX` WARN that names the physics children and counts
+and states the possible consequence: a collision query landing in an empty octant can read past
+the item array and crash (0xC0000005), yet it is trigger-dependent, not a guaranteed crash.
+`octants is None` (no map) is legal and stays silent. The report and the summary follow the UI
+language and switch in place without a rescan. Archives with nothing wrong print a single `OK`
+line; nothing is written.
 
 ## Install
 
@@ -226,11 +234,12 @@ everywhere:
 | `gtav-asset-repair scale` | DDS rescaling that keeps pixel format and mip depth |
 | `gtav-asset-repair pack` | build a `.ytd` from a CodeWalker-style XML + a folder of DDS, restoring gen9 header bits from `--original` |
 | `gtav-asset-repair ytd list` | read-only dump: name, size, format, mips per texture |
-| `gtav-asset-repair mips check\|fix` | flag short mip chains, or rebuild the archive with full chains |
+| `gtav-asset-repair mips check\|fix` | flag short mip chains, or fill them by the in-game rule |
 | `gtav-asset-repair lite` | shrink the textures inside `.ytd` files (cap / tier / agg) |
 | `gtav-asset-repair ped check\|fix` | audit or repair `.ymt` ↔ `.ydd` pairs, keeping a `.bak` |
 | `gtav-asset-repair rpf defrag` | rebuild an `.rpf` contiguously; `--dry-run` reports what it would reclaim |
-| `gtav-asset-repair rpf check` | read-only crash scan of `.rpf` archives (`--deep` reads the YED tables) |
+| `gtav-asset-repair rpf check` | read-only crash scan of `.rpf` archives (`--deep` reads the YED tables and YFT collision octants) |
+| `gtav-asset-repair ped shoes` | audit or set the shoe (footstep) hash in ped `.ymt` files |
 | `gtav-asset-repair gen8to9` | upgrade a Legacy folder to Enhanced: `.ytd` re-headered, `.ydd` and `.yft` rebuilt for gen9, `.ymt`/`.yld` copied, `.yed` vtables raised |
 | `gtav-asset-repair yed check\|fix` | print a `.yed`'s version/VFTs, or raise its gen8 vtables to the gen9 pair |
 
@@ -302,7 +311,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v     # 146 tests
+python -m unittest discover -s tests -v     # 171 tests
 powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1   # exe + portable zip
 ```
 
@@ -394,10 +403,10 @@ CodeWalker、不依赖任何外部转换工具。
 | **Gen8→Gen9 转换** | 旧版 `.ytd` / `.ydd` / `.yft` 按 gen9 结构重建，`.ymt` / `.yld` 原样复制，`.yed` 换成 gen9 虚表 |
 | **法线生成（DDS）** | Badge 漫反射图生成切空间法线图，强度 / 模糊 / alpha 权重可调 |
 | **纹理压缩（YTD）** | 缩小 `.ytd` 里的贴图，原文件保留 |
-| **MIP 检查（YTD/DDS）** | 找出缺级贴图，补齐整条链 |
+| **MIP 检查（YTD）** | 每个 `.ytd` 一行：数出缺级贴图，按游戏规律补齐整条链 |
 | **Ped 修复（YMT）** | 核对 `.ymt` 与 `.ydd`，修掉参数漂移；点选看详情、写鞋声 |
 | **Defrag（RPF）** | 重排 `.rpf`，把替换文件留下的空洞还回来 |
-| **RPF 诊断** | 只读扫描 `.rpf`：缺/错 RSC7 头、坏压缩流、越界条目，深度查 YED 表 |
+| **RPF 诊断** | 只读扫描 `.rpf`：缺/错 RSC7 头、坏压缩流、越界条目，深度查 YED 表与 YFT 碰撞八分位（WARN） |
 
 ### 1. Gen8→Gen9 转换
 
@@ -443,20 +452,21 @@ gen9 地址的文件原样复制。一本 4 个表达式的字典不到一秒就
 ### 3. 纹理压缩（YTD）
 
 `分析` 只读 RSC7 头，先告诉你大概能省多少；`压缩` 把结果另存为 `<name>_lite.ytd`（命令行加
-`--inplace` 则原地重写并留 `.bak`）。三种模式：超限就缩、就近档位、或再换格式（未压缩 → DXT5、
-不透明 DXT5 → DXT1）。`script_rt_*`、法线、spec 类贴图保持格式，1024 以下不动。
+`--inplace` 则原地重写并留 `.bak`）。三种模式：超限就缩、就近档位、或按游戏规律「封顶 + 转格式」：
+不透明 → BC1，带 alpha → BC3，法线 → BC5，单通道灰度 → BC4。已压缩的不重压（仅不透明 BC3 → BC1）；
+`script_rt` 与标为跳过处理的贴图保持原样；1024 以下不缩放（方式 3 仍可转格式）。
 
-实测：10 个贴图字典按 1024 封顶，显存 2092 MB → 758 MB（−64%），文件 155.2 MB → 70.4 MB（−55%）；
+实测：10 个贴图字典按 1024 封顶，文件 155.2 MB → 70.4 MB（−55%）；
 16 张 2048² 的 ped 字典缩到 1536，文件 −36%；386 个 Vehicle 的 796 张 Badge 重建为 256 DXT5 全链，−33%。
 
 > **显存与硬盘。** 显存数字在文件写回的瞬间就生效；硬盘数字要等归档重打包才真的还回来——
 > 替换掉的字节在被 defrag 之前一直占着空位。那是第 6 页做的事。
 
-### 4. MIP 检查（YTD/DDS）
+### 4. MIP 检查（YTD）
 
-贴图链一旦提前结束，镜头一动就闪、摩尔纹就起来，这是modded vehicle远看发花、旁边vanilla vehicle却干净的最常见原因。
-`检查` 列出每条链并标红缺级的，`修复所选` 补齐整条链并留 `.bak`。`script_rt_*` 渲染目标故意跳过：
-它的链归 GTAV 管，不属于文件。
+只处理 .ytd 字典：按游戏规律补齐过短的 mip 链——链在短边到达 4 时停止（1024²→9 级、256×128→6 级、4×4→1 级）；
+1 mip 的徽标/仪表等专用图与 script_rt_* 不动。表格每行一个 YTD，显示贴图数与缺 mip 数；勾选后「补齐选定」
+整档补齐并留 `.bak`。
 
 ### 5. Ped 修复（YMT）
 
@@ -476,10 +486,17 @@ Blender 里改了组件却忘了变化文件——GTAV 就会出现部件错位�
 
 只读扫描 `.rpf`，找出会让游戏崩溃的字节形态。
 
-被损坏资源触发的崩溃从不给你文件名：游戏就是直接死。这页读取归档目录，逐条报告从字节里能证明
-的问题：资源条目缺 RSC7 头（CodeWalker 写入的典型签名）、压缩流解不开、条目载荷越过归档末尾
-（≥16 MiB 头的散字节坑）、加密目录（报告后跳过，那是合法格式但工具解不了），深度扫描还会读
-YED 表达式表。没有问题的包只打一行 `OK`，右下角汇总保持原计数格式。全程只读，不写文件。
+![RPF 诊断页：一次深扫后报出四条 YFT-OCTANT-EMPTY WARN](docs/images/app-rpfdiag.png)
+
+这页读取归档目录，逐条报告从字节里能证明的问题：资源条目缺 RSC7 头（CodeWalker 写入的签名）、
+压缩流解不开、条目载荷越过归档末尾、加密目录（报告后跳过）。勾上「深度扫描」后，还会读 YED
+表达式表与 YFT 碰撞八分位。
+
+YFT 物理 bound 的 octant 表有空项、或条目索引越过顶点数组时，报 `YFT-OCTANT-EMPTY` /
+`YFT-OCTANT-BADIDX` 的 WARN，写明受影响的 physics child、计数与可能的后果（碰撞查询落入空
+octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是必崩）。`octants is None`（无表）
+合法、不报。报告与摘要跟随界面语言，切换即时重绘、不用重扫。没有问题的包只打一行 `OK`，
+全程只读。
 
 ## 安装
 

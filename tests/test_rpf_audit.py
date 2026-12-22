@@ -2,6 +2,7 @@
 
 import struct
 import unittest
+from unittest import mock
 
 from gtav_asset_repair import rpf_audit
 
@@ -59,6 +60,106 @@ class AuditTests(unittest.TestCase):
         data = _rpf(_entries([("res", "a.ytd")]), {"a.ytd": RSC7})
         issues = rpf_audit.audit_bytes(data, "t.rpf", deep=True)
         self.assertEqual([i for i in issues if i.level == "ERROR"], [])
+
+    def _yft_issues(self, fake_yft, deep=True):
+        data = _rpf(_entries([("res", "car.yft")]), {"car.yft": RSC7})
+        with mock.patch.object(rpf_audit, "_yft_reader", lambda: lambda raw: fake_yft):
+            return rpf_audit.audit_bytes(data, "t.rpf", deep=deep)
+
+    def test_deep_yft_empty_octant_is_warning_with_consequence(self):
+        fake = _FakeYft([_FakeChild(_FakeBound([0, 2, 2, 2, 2, 2, 2, 2], 2))])
+        issues = self._yft_issues(fake)
+        hits = [i for i in issues if i.rule == "YFT-OCTANT-EMPTY"]
+        self.assertEqual([i.level for i in hits], ["WARN"])
+        self.assertIn("possible consequence", hits[0].detail)
+        self.assertIn("0xC0000005", hits[0].detail)
+        self.assertIn("可能的后果", hits[0].detail_zh)
+        self.assertIn("0xC0000005", hits[0].detail_zh)
+        self.assertIn("子项 0", hits[0].detail_zh)
+        for word in ("child", "undamaged", "octants", "possible consequence",
+                     "phenomenon"):
+            self.assertNotIn(word, hits[0].detail_zh)
+
+    def test_deep_yft_without_octant_map_is_silent(self):
+        issues = self._yft_issues(_FakeYft([_FakeChild(_NoMapBound())]))
+        self.assertEqual(issues, [])
+
+    def test_deep_yft_flags_out_of_range_octant_index(self):
+        fake = _FakeYft([_FakeChild(_FakeBound([2, 2, 2, 2, 2, 2, 2, 2], 1))])
+        issues = self._yft_issues(fake)
+        hits = [i for i in issues if i.rule == "YFT-OCTANT-BADIDX"]
+        self.assertEqual([i.level for i in hits], ["WARN"])
+        self.assertIn("vertex_count 1", hits[0].detail)
+
+    def test_deep_yft_without_physics_children_is_clean(self):
+        self.assertEqual(self._yft_issues(_FakeYft([])), [])
+
+    def test_malformed_octant_item_is_reported_not_raised(self):
+        bound = _RawBound([["x"], [1], [1], [1], [1], [1], [1], [1]], 5)
+        issues = self._yft_issues(_FakeYft([_FakeChild(bound)]))
+        self.assertEqual([i.rule for i in issues if i.level == "WARN"], [])
+        self.assertIn(("INFO", "YFT-UNREADABLE"),
+                      [(i.level, i.rule) for i in issues])
+
+    def test_none_vertex_count_is_reported_not_raised(self):
+        issues = self._yft_issues(_FakeYft([_FakeChild(_FakeBound([1] * 8, None))]))
+        self.assertEqual([i.rule for i in issues if i.level == "WARN"], [])
+        self.assertIn(("INFO", "YFT-UNREADABLE"),
+                      [(i.level, i.rule) for i in issues])
+
+    def test_deep_yft_without_reader_is_info(self):
+        data = _rpf(_entries([("res", "car.yft")]), {"car.yft": RSC7})
+        with mock.patch.object(rpf_audit, "_yft_reader", lambda: None):
+            issues = rpf_audit.audit_bytes(data, "t.rpf", deep=True)
+        self.assertIn(("INFO", "YFT-NO-READER"), [(i.level, i.rule) for i in issues])
+
+    def test_shallow_scan_does_not_parse_yft(self):
+        data = _rpf(_entries([("res", "car.yft")]), {"car.yft": RSC7})
+        with mock.patch.object(rpf_audit, "_yft_reader") as reader:
+            issues = rpf_audit.audit_bytes(data, "t.rpf")
+        reader.assert_not_called()
+        self.assertEqual(issues, [])
+
+
+class _FakeOctants:
+    def __init__(self, counts):
+        self.items = [list(range(count)) for count in counts]
+
+
+class _FakeBound:
+    def __init__(self, counts, vertex_count):
+        self.octants = _FakeOctants(counts)
+        self.vertex_count = vertex_count
+
+
+class _FakeChild:
+    def __init__(self, undamaged_bound=None, damaged_bound=None):
+        self.undamaged_bound = undamaged_bound
+        self.damaged_bound = damaged_bound
+
+
+class _FakeYft:
+    def __init__(self, children):
+        self._children = children
+
+    def physics_children(self):
+        return list(self._children)
+
+
+class _NoMapBound:
+    octants = None
+    vertex_count = 8
+
+
+class _RawOctants:
+    def __init__(self, items):
+        self.items = items
+
+
+class _RawBound:
+    def __init__(self, items, vertex_count):
+        self.octants = _RawOctants(items)
+        self.vertex_count = vertex_count
 
 
 if __name__ == "__main__":

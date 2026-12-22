@@ -36,6 +36,7 @@ C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把�
 | B10 | `persistent` 场景规则（实测）：**替换类常驻 true，addon 类不常驻 false**；反了容易玩久崩/替换失效 | 玩久崩 | 实测；社区模板存在 addon 用 true 的变体 → 只能做提示 |
 | B11 | 纹理 mip 缺失 / `script_rt_*` 跳过 mip 重建：**非致命**，只影响外观 | 无 | 实测；`usage_flags` 渲染目标位丢失才是崩点（GEN8-TO-GEN9 §2） |
 | B12 | 卡钳位置异常 / 半辆车结构（VFT 降级）→ 视觉错误，进游戏一眼可见 | 不崩 | 取舍：不进检测器 |
+| B13 | **YFT 的 `phBoundGeometry` 有 octant 表、但某个 octant count == 0**（空 octant 条目） | 碰撞查询按点符号位选中该 octant → 读数组末端之后当顶点索引 → 0xC0000005 | 实测：Emperor child 2/5 counts (12,0,12,12,0,0,12,0)，R8=7，崩 0x1CBA148；详见 [yft-octant-crash.md](yft-octant-crash.md) |
 
 ## C. 检测器映射
 
@@ -48,6 +49,7 @@ C 节把前两节映射成"可做硬规则 / 只做提示 / 不做"，防止把�
 - RSC7 页数与 system 大小声明不符；
 - ≥16 MiB 资源的 4 散字节与头部不符（B7）；
 - **`.ytd` 的 `script_rt_*` 条目 usage_flags 缺失渲染目标位**（`TXT-SCRIPT-RT-FLAGS`，期望 `0x00260228` 一类；GEN8-TO-GEN9 §2：`0x00260208` 即崩）——这是唯一会崩的纹理规则；
+- **YFT 物理 bound 的空 octant**：有 `octants` 表时，8 个 octant 条目任一 count == 0，或索引越界（`< 0` / `>= vertex_count`）→ **WARN**（`YFT-OCTANT-EMPTY` / `YFT-OCTANT-BADIDX`，仅 `--deep`）。**`octants is None` 不算**（无 octant 表是合法状态，Sollumz 往返的小 bound 也常见）。这是潜在风险而非必崩（mod 导出链里普遍存在：一个 34 车型目录 88 个 YFT 中 44 个命中），所以是 WARN 而不是 ERROR——详见 [yft-octant-crash.md](yft-octant-crash.md)；
 - 加密处理必须分开：能解密 → 正常校验；**声明加密但结构不对 → 判损坏**；无法解密且结构正常 → 标"跳过（加密）"，不能假装通过。
 
 **防误报（合法变体，不报）**：pre-packing 布局（tracks/operand mismatch 属 gen8 合法写法）、`0x40573560` 类 gen8 VFT 变体、纯文件条目裸写（`.meta`/`.xml` 天然无 RSC7）。

@@ -47,12 +47,20 @@ cannot redistribute is not a candidate):
 | repo | licence | one-line judgement |
 | --- | --- | --- |
 | **Hancapo/fivefury** | **Unlicense** | full YTD/YMT/YDD read+write, both generations, prebuilt abi3 wheel — **the only viable replacement** |
-| Sollumz/szio | MIT wrapper, GPL-3.0 pymateria for binaries | every texture/meta binary path goes through GPL-3.0 → **cannot embed** |
+| Sollumz/szio | szio MIT; pymateria 0.2.1 **proprietary** (CfX licence agreement, wheel metadata `LicenseRef-Proprietary`) | szio covers YFT/YDD/YTD/YBN/YMAP/YTYp but not YMT/YED; binary I/O needs the pymateria wheel (Windows-only, per-CPython-version) → **cannot embed** in the MIT build |
 | Hancapo/texfury | none (`license: null`) | image↔DDS helper; no licence file = all rights reserved → **cannot embed** |
 | VIRUXE/rage-formats | Unlicense | Rust; RSC7/drawable/meta parsing, no writer pipeline → FFI cost, narrow scope |
 | RatPrez/ragekit | NOASSERTION | C++20, reads+writes the right formats, licence unverified |
 | Ryanathlawi/wun-studio | MIT | `core/ytd_writer.py` emits **legacy only** (`YTD_VERSION = 13`), no gen9, no YMT → reference only |
 | dexyfex/CodeWalker | none | what we shipped against; no licence file → cannot redistribute the DLL |
+
+Licence note (2026-12-16): the Sollumz row used to say GPL-3.0 for the binary backend. The
+binary backend is the separate `pymateria` wheel; its 0.2.1 metadata declares
+`License-Expression: LicenseRef-Proprietary` and a CfX licence agreement (PDF linked from
+Sollumz's `dependencies.py`), while `szio` itself is MIT. Either way the binary path is not
+redistributable in this MIT build, and szio has no YMT/YED reader, so fivefury stays for the
+toolkit. Blender-side vehicle geometry work uses Sollumz + pymateria and is independent of
+this toolkit.
 
 No MIT/Unlicense fork of CodeWalker exists (`CODEWALKER-IMPROVED` and
 `red40_clothing_packer` are `null`/`NOASSERTION`; `6to5m` and `ClothingStudio`
@@ -428,5 +436,5 @@ Current baselines, runnable from a checkout:
 
 ```bash
 PYTHONPATH=src python -m gtav_asset_repair.cli ped check <41-vanilla-folder>   # 41/41 ok
-PYTHONPATH=src python -m unittest discover -s tests -q                        # 146 tests OK
+PYTHONPATH=src python -m unittest discover -s tests -q                        # 171 tests OK
 ```

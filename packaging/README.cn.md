@@ -29,12 +29,14 @@
 | **法线贴图 (DDS)** | 从车标/徽章 `.dds` 生成切线空间法线图 | `<输入目录>\normals\…_n.dds` |
 | **贴图 (YTD)** — *分析* | 只读归档头，估算能省多少 | 仅报告区 |
 | **贴图 (YTD)** — *压缩* | 缩放 `.ytd` 内的贴图 | 源文件旁 `<name>_lite.ytd` 与 `_lite_report.txt` |
-| **MIP 检查 (YTD/DDS)** — *检查* | 列出 mip 链不完整的贴图 | 报告表格 |
-| **MIP 检查** — *修复所选* | 重建完整 mip 链 | `<name>_fullmips.ytd`（或原地，保留 `.bak`） |
+| **MIP 检查 (YTD)** — *检查* | 每个 `.ytd` 一行，显示贴图数与缺 mip 数 | 报告表格 |
+| **MIP 检查** — *补齐选定* | 按游戏规律补齐所选 `.ytd` 里所有短链 | 原地重写 `.ytd`，保留 `.bak` |
 | **Ped 修复 (YMT)** — *检查* | 把每个 `.ymt` 与对应 `.ydd` 对照 | 仅报告区 |
 | **Ped 修复** — *修复所选* | 修复被勾选的 ped 的 `.ymt` | 重写 `.ymt`，保留 `.bak` |
+| **Ped 修复** — *详情与鞋声* | 点选一行看详情卡；给这个 ped 选鞋声并应用 | 重写 `.ymt`，保留 `.bak` |
 | **碎片整理 (RPF)** | 把压缩释放的空间还给磁盘 | 重写 `.rpf`，保留 `.bak` |
-| **Gen8→9 转换** | 把 Legacy 资产重写成 Enhanced 布局 | 输出目录下镜像目录树 |
+| **RPF 诊断** | 只读崩溃扫描 `.rpf`（RSC7 头、压缩流、越界条目、深度 YED 表与 YFT 碰撞八分位） | 仅报告 |
+| **Gen8→9 转换** | 把 Legacy 资产重写成 Enhanced 布局（含 `.yed` 虚表） | 输出目录下镜像目录树 |
 
 ---
 
@@ -56,17 +58,20 @@
 3. 三选一：
    - **方案 1 · 吸附到档位** —— 长边吸附到下方最近的档位。
    - **方案 2 · 封顶** —— 超限的才缩小，更小的不动。安全默认值。
-   - **方案 3 · 换格式** —— 封顶 + 换格式（未压缩 → DXT5，不透明 DXT5 → DXT1）。
+   - **方案 3 · 封顶 + 按游戏规律转格式** —— 封顶 + 按实测游戏规律转格式：不透明 → BC1，带 alpha → BC3，
+     法线 → BC5，单通道灰度 → BC4。已压缩的不重压（仅不透明 BC3 → BC1）；`script_rt` 与跳过处理类不动。
      文件更小，但**务必进游戏验证**。
 4. `分析` 只算不写；`压缩` 写出 `<name>_lite.ytd` 与一份简报。
 
-1024 像素以下、`script_rt_*` 渲染目标、法线图与高光图一律不换格式。
+只有长边超过 1024 像素才会被缩放；方案 3 对更小的贴图也能转格式。`script_rt_*` 渲染目标与
+标为「跳过处理 / 不优化」的贴图一律不动。
 
 ### 3.3 MIP 检查
 
-`检查` 列出 mip 链不完整的贴图。链条偏短的贴图远看会闪烁、出现摩尔纹。
+`检查` 每行列出一个 `.ytd`：贴图数、缺 mip 数。勾选目标 YTD 后按 `补齐选定`。
 
-勾选目标行后按 `修复所选`。筛选菜单可以全选、只选大问题，或跳过头发/alpha。
+补 mip 按游戏规律：链一直填到短边到 4 就停（1024²→9 级、256×128→6 级、4×4→1 级）。
+1 mip 的徽标/仪表等专用图、`script_rt_*` 渲染目标、以及本来就更长的链都不动。只接受 `.ytd` 文件。
 
 ### 3.4 Ped 修复
 
@@ -75,6 +80,9 @@
 `修复所选` 只动被勾选的行，并保留 `.bak`。
 
 修复后的 ped 会被重新读一遍再报成功，写坏了会报出来，不会留下坏文件。
+
+点任意一行打开详情卡：ymt/ydd 版本与大小、问题列表与修复建议、鞋声通道与各类行。**鞋声**下拉可选
+保持原样/默认/光脚/拖鞋/运动鞋/高跟/靴子；**应用鞋声** 只写这个 ped 并保留 `.bak`。
 
 ### 3.5 碎片整理 (RPF)
 
@@ -95,7 +103,10 @@
 | `.ydd` | 重建：gen9 drawable 布局，Sollumz 风格的包保留 legacy 结构 VFT |
 | `.yft` | 重建：gen9 fragment 运行时表、gen9 材质默认值、octants 按原样保留 |
 | `.ymt` / `.yld` | 逐字节复制（两代格式相同） |
+| `.yed` | 表达式字典虚表从 gen8 那一对换成 gen9 那一对；数据页不动 |
 | 其他 | 记为跳过，不写文件 |
+
+转换器接受的文件：`.ytd`、`.ydd`、`.yft`、`.ymt`、`.yld`、`.yed`。
 
 **三条须知**
 
@@ -109,6 +120,14 @@
 
 13 MB 的车身文件约 8 秒，一辆车（车身、`_hi`、贴图）约 15 秒。
 
+### 3.7 RPF 诊断
+
+添加一个或多个 `.rpf`，按 `诊断` 做快速扫描，或按 `深度扫描` 连 YED 表达式表和 YFT 碰撞八分位一起读。
+页面会报告缺失/错误的 RSC7 头、压缩流损坏、越界条目、加密目录与空 YED 虚表；YFT octant 表有空项
+（`YFT-OCTANT-EMPTY`）或索引越界（`YFT-OCTANT-BADIDX`）时报 WARN，并写明可能的后果（碰撞查询落入空
+octant 时可能越界读取并崩溃 0xC0000005；潜在风险，不是必崩；`octants is None` 合法）。不写任何文件；
+没有问题的归档在报告末尾打一行 `OK`。
+
 ---
 
 ## 4. 命令行
@@ -116,17 +135,22 @@
 同样的引擎，适合批量处理：
 
 ```
-gtav-asset-repair normals <src> [--out DIR] [--strength 4.5] [--blur 1.2]
+gtav-asset-repair normals <src> [--out DIR] [--strength 2.0] [--blur 1.2]
 gtav-asset-repair lite <ytd…> [--mode cap|tier|agg] [--cap 1024] [--inplace]
 gtav-asset-repair mips check <ytd|dds…>
 gtav-asset-repair mips fix   <ytd…> [--out DIR | --inplace]
 gtav-asset-repair ped check <folder|ydd|ymt…> [--json report.json]
 gtav-asset-repair ped fix   <folder…> [--apply]
+gtav-asset-repair ped shoes <folder…> [--fix shoe_heels] [--rows 4:0,4:1] [--apply]
 gtav-asset-repair ytd list  <ytd…> [--legacy]
 gtav-asset-repair scale     <dds…> --out DIR --long-edge 1536
 gtav-asset-repair audit     <ped.ymt.xml> [--json report.json]
 gtav-asset-repair pack      --xml a.ytd.xml --build DIR --out a.ytd
+gtav-asset-repair rpf defrag <rpf…> [--dry-run] [--backup]
+gtav-asset-repair rpf check  <rpf|folder…> [--deep] [--json report.json]
 gtav-asset-repair gen8to9   <src> [dst] [--dry-run] [--json]
+gtav-asset-repair yed check  <file.yed>
+gtav-asset-repair yed fix    <src.yed> <dst.yed>
 ```
 
 多数命令支持 `--json` 输出机器可读结果；`--work DIR` 把所有默认输出收进一个目录。
@@ -159,11 +183,11 @@ Windows SmartScreen 拦了。右键 exe → *更多信息* → *仍要运行*，
 
 **Ped 修复后还是红的。** 修复后的 `.ymt` 没能通过回读确认，所以没有保留。
 
-**MIP 检查几乎标出 mod 里所有贴图。** 很多 mod 本来就只有一层 mip。标出来是对的，要不要修
-由你决定。
+**MIP 检查把 mod 里很多贴图都标成缺 mip。** 这种 mod 的链常常在错的层级就停了，离游戏规律（短边到 4）
+还差好几级。1 mip 的徽标/仪表和 `script_rt_*` 不会被标；要不要补由你决定。
 
-**某些文件的压缩幅度很小。** 1024 像素以下的贴图、`script_rt_*`、法线图与高光图是故意跳过
-的，报告里会写明原因。
+**某些文件的压缩幅度很小。** 只有长边超过 1024 像素的贴图才会被缩放；`script_rt_*` 和跳过处理类
+不会改格式。方案 3 只按游戏规律转格式，已压缩的不重压（仅不透明 BC3→BC1）。报告里会写明原因。
 
 ---
 

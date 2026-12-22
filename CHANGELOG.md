@@ -2,6 +2,49 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.8.9] - 2026-12-22
+
+### Added
+
+- **YFT collision-octant check** in `rpf check --deep` and the GUI deep scan. A physics bound
+  whose octant map has an empty octant (count 0), or an octant item outside the vertex array,
+  gets a `YFT-OCTANT-EMPTY` / `YFT-OCTANT-BADIDX` **WARN** listing the affected physics
+  children, the octant counts and the possible consequence (a collision query landing in an
+  empty octant can read past the item array and crash with 0xC0000005; trigger-dependent).
+  `octants is None` is legal and silent. The deep checkbox is now "Deep scan (YED + YFT)";
+  the report and summary follow the UI language and rebuild in place without a rescan.
+  The CLI and `--json` stay English.
+
+### Changed
+
+- **Texture compression — Option 3** is now "cap + in-game format rules": opaque → BC1, alpha →
+  BC3, normal → BC5, single-channel grey → BC4 (measured on the 2015 / 2026 vehicle and ped
+  archives). Already-compressed textures are kept except opaque BC3 → BC1; `script_rt_*` and
+  skip-process textures stay as they are. The 1024 px size gate no longer blocks Option 3 from
+  reformatting small textures (it only gates resizing).
+- **The mip page** now works on `.ytd` dictionaries only (no `.dds`), one row per dictionary
+  (`textures` / `missing mips`). Filling builds the chain by the in-game rule: it stops when the
+  short side reaches 4 (1024² → 9, 256×128 → 6, 4×4 → 1); 1-mip badges/dials are left alone and
+  `script_rt` is skipped. `expected_mips`, `mips check` and resized chains use the same
+  short-side-to-4 rule (was: all the way to 1×1); 1-mip textures are no longer reported as incomplete.
+
+### Fixed
+
+- **VRAM / size estimates were wrong.** `tex_bytes()` did not strip the `D3DFMT_` prefix,
+  counted uncompressed 32-bit textures as 4×4 blocks (16× too small) and did not know the `BC7`
+  name (4 bytes per pixel instead of 16 bytes per block), so an A8R8G8B8 → BC3 job could read
+  as growing by 70 % when it actually shrinks. Block formats now count 4×4 blocks (rounded up,
+  matching fivefury) and plain formats per pixel. Percentages now carry a sign (negative =
+  smaller, positive = larger); the file figure is marked `~` and labelled as an estimate.
+- **The in-place report printed the new size twice** (`file X -> X (0%)`): the before size was
+  sampled after the overwrite. It is now taken before writing.
+- **Mip fill stopped at the first file it could not write and looked frozen.** A dictionary
+  whose texture names are not plain ASCII (e.g. `penumbra.ytd`, `feltzer2.ytd` — `save()`
+  refuses those on purpose, since fivefury's name table would drop the bytes) raised out of the
+  batch; the error was then overwritten by the finish handler. Each selected file is now
+  attempted on its own: a failure is skipped with a visible reason, the rest continues, and the
+  summary refreshes afterwards. Files already at their full chain are no longer re-exported.
+
 ## [0.8.8] - 2026-12-11
 
 The crash-scanner release.

@@ -81,13 +81,20 @@ class Texture:
     format: str
     mips: int
     bytes: int = 0
+    usage: str = ""
 
     @property
     def expected_mips(self) -> int:
-        return max(self.width, self.height).bit_length()
+        # In-game convention: the chain stops when the short side reaches 4.
+        # 1024x1024 -> 9, 512x512 -> 8, 256x128 -> 6, 4x4 -> 1.
+        return max(1, min(self.width, self.height).bit_length() - 2)
 
     @property
     def mips_ok(self) -> bool:
+        # 1-mip textures are intentional (badges, dials, mugshots, tattoos);
+        # script_rt render targets are written at runtime and never rebuilt.
+        if self.mips <= 1 or self.name.lower().startswith("script_rt"):
+            return True
         return self.mips >= self.expected_mips
 
 
@@ -172,7 +179,7 @@ def inspect(paths: Iterable[str], core_dir: str = "", ps1: str = DEFAULT_PS1,
             continue
         textures = [Texture(name=t.name, width=t.width, height=t.height,
                             format=_format_name(t.format), mips=t.mip_count,
-                            bytes=len(t.data))
+                            bytes=len(t.data), usage=getattr(t.usage, "name", "") or "")
                     for t in archive.textures]
         out.append(YtdInfo(file=path, textures=textures, error="", warning=warning))
     return out

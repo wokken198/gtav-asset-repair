@@ -24,11 +24,13 @@ and follow one link instead of reading top to bottom.
 | [ped-ymt-rules.md](ped-ymt-rules.md) | CPedVariationInfo field layout, the four invariants, the traps that pass every count check while being wrong | anyone touching `ped.py`; the source of truth for `ped check` / `ped fix` |
 | [pitfalls.md](pitfalls.md) | implementation details behind the normal-map, rescale, repack and override-order bugs the repo exists to encode | anyone changing the code or reproducing the numbers |
 | [fivefury-probe.md](fivefury-probe.md) | the evaluation that removed CodeWalker: read/write parity, the three header patches, in-game verification, packaging cost | anyone maintaining the binary writers |
+| [yft-octant-crash.md](yft-octant-crash.md) | YFT physics-bound empty-octant crash: rule, observed Emperor case, implemented WARN detection in `rpf check --deep`, fix | anyone extending `rpf check` / touching YFT bounds |
 | [why-mips.md](why-mips.md) | what a mip chain is, what missing levels look like in motion, what it costs, and which textures are exempt | users troubleshooting shimmer |
+| [ingame-texture-format-rules.md](ingame-texture-format-rules.md) | the formats, sizes and mip habits of vanilla in-game YTDs (19 vehicle ytds incl. the 2023-12 vanilla vehshare, 41-ped baseline), what is NOT standard (BC7 absent in vanilla; one uncompressed plate-font texture), and how Option 3 should re-format by texture use | anyone changing YTD compression / Option 3 |
 | [release.md](release.md) | the release checklist: version pins, vendor sync, build, smoke test, publish | maintainers |
 | [dsh-plugin-sync.md](dsh-plugin-sync.md) | why the DSH plugin ships a frozen copy of the package, what is out of date, two new preconditions, how to prove the copy works | maintainers |
 
-## The ten commands
+## The commands
 
 | command | does |
 | --- | --- |
@@ -36,12 +38,15 @@ and follow one link instead of reading top to bottom.
 | `audit` | audit a `CPedVariationInfo` `.ymt.xml` against the vanilla rules |
 | `scale` | rescale DDS files, keeping pixel format and mip depth |
 | `pack` | build a `.ytd` from a CodeWalker XML export plus a DDS folder; no CodeWalker install needed |
-| `ytd` | inspect a texture dictionary: names, sizes, formats, mip counts |
+| `ytd list` | inspect a texture dictionary: names, sizes, formats, mip counts |
 | `lite` | write a smaller `.ytd` (cap / tier / aggressive) |
 | `mips` | report or repair incomplete mip chains |
 | `ped` | audit or repair a ped `.ymt` against its `.ydd` |
-| `gen8to9` | upgrade a gen8 pack to gen9: YTD re-header, YDD/YFT rebuild, YMT/YLD passthrough |
+| `gen8to9` | upgrade a gen8 pack to gen9: YTD re-header, YDD/YFT rebuild, YMT/YLD passthrough, `.yed` VFT raise |
 | `rpf` | compact an `.rpf` container so freed space reaches disk |
+| `rpf check` | read-only crash scan of an `.rpf` (missing/broken RSC7 headers, compressed streams; `--deep` also reads YED tables) |
+| `ped shoes` | audit or set the shoe (footstep) hash in a ped `.ymt` |
+| `yed check` / `yed fix` | print a `.yed`'s VFTs, or raise gen8 VFTs to the gen9 pair |
 
 Full flags: `gtav-asset-repair <command> --help`.
 

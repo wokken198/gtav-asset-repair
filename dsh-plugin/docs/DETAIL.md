@@ -60,9 +60,10 @@ by a substring (`only: "badge"`). Handy before editing a `.ytd`, or to confirm w
 
 ## gta_mips_check
 
-Reports every texture whose mip chain is shorter than `floor(log2(long edge)) + 1` — the defect that makes
-a texture shimmer at distance but look fine in a still image. Accepts `.ytd` and `.dds` paths or folders;
-`all: true` also lists the healthy ones. See `docs/why-mips.md` for the figures.
+Reports every texture whose mip chain stops before the in-game rule: the chain runs until
+`floor(log2(min(width, height))) - 1` levels (short side reaches 4). 1-mip textures (badges, dials,
+mugshots, tattoos ...), `script_rt_*` and longer-than-rule chains are not flagged. Accepts `.ytd` and
+`.dds` paths or folders; `all: true` also lists the healthy ones. See `docs/why-mips.md` for the figures.
 
 ## gta_ytd_lite
 
@@ -71,14 +72,15 @@ Shrinks the textures inside a `.ytd` and writes the result back.
 | argument | meaning |
 |---|---|
 | `files[]` | `.ytd` files or folders (scanned recursively) |
-| `mode` | `cap` (anything longer than the limit is scaled down to it), `tier` (long edge snaps down to 1024 / 1536 / 2048), `agg` (cap plus format swaps: uncompressed → DXT5, opaque DXT5 → DXT1) |
+| `mode` | `cap` (anything longer than the limit is scaled down to it), `tier` (long edge snaps down to 1024 / 1536 / 2048), `agg` (cap + in-game format rules: opaque → BC1, alpha → BC3, normal → BC5, grey → BC4; already compressed stays except opaque BC3 → BC1) |
 | `cap` | long-edge limit for `cap` / `agg`: 1024, 1536 or 2048 |
 | `inplace` | overwrite the source and keep the previous file as `.bak`; otherwise a `<name>_lite.ytd` is written |
 | `out`, `json` | explicit output path, and an optional JSON report |
 
-Textures under 1024 px are skipped, and `script_rt_*`, normal maps and `spec` / `gloss` / `dirt` /
-`decal` / `mask` maps keep their format even in aggressive mode — changing those breaks shaders.
-The result is re-read before it is published, and nothing is written when the archive would not change.
+Only textures over 1024 px are resized (option 3 can still reformat smaller textures). `script_rt_*`
+and skip-process textures keep their format even in aggressive mode. Already-compressed textures are
+not re-encoded (only opaque BC3 → BC1). The result is re-read before it is published, and nothing is
+written when the archive would not change.
 
 ## gta_ped_check
 
@@ -112,21 +114,22 @@ published bundle reproducible.
 
 ## What the desktop window does
 
-`gtav-asset-repair.exe` covers the same ground without a terminal, on six pages:
+`gtav-asset-repair.exe` covers the same ground without a terminal, on seven pages:
 
 | page | what it reads | what it writes |
 |---|---|---|
 | Normal maps | `.dds` | `*_n.dds` next to the source |
 | Texture compression | `.ytd` | `<name>_lite.ytd` by default, or in place with a `.bak` |
-| Mipmap check & fill | `.dds`, `.ytd` | in place, original kept as `.bak` |
-| Ped YMT repair | `.ydd` + `.ymt` pairs | in place, original kept as `.bak` |
+| Mipmap check & fill | `.ytd` only (one row per dictionary) | in place, original kept as `.bak` |
+| Ped YMT repair | `.ydd` + `.ymt` pairs; per-ped detail card and shoe sound | in place, original kept as `.bak` |
 | Defragment RPF | `.rpf` | in place, original kept as `.bak` |
-| Convert Gen8→9 | `.ytd` / `.ydd` / `.yft` / `.ymt` / `.yld` | a mirrored tree under `<folder>-gen9` |
+| RPF diagnosis | `.rpf` archives | nothing (read-only report) |
+| Convert Gen8→9 | `.ytd` / `.ydd` / `.yft` / `.ymt` / `.yld` / `.yed` | a mirrored tree under `<folder>-gen9` |
 
 Two behaviours worth knowing before you file a bug:
 
-- `script_rt_*` render targets are never given extra mip levels; they stay listed as incomplete on
-  purpose, because their chain follows the render-target size.
+- `script_rt_*` render targets and 1-mip badges/dials are never given extra mip levels: their chain
+  belongs to the game or is intentionally one level.
 - Converting a vehicle needs the whole set — `car.yft`, `car_hi.yft` and `car.ytd`. Converting only the
   body leaves half the car on the gen8 layout; suspension and steering parts (brake calipers, steering
   wheel) then fly around in game.

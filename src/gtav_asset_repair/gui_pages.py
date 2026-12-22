@@ -440,7 +440,9 @@ class ModePanel(tk.Frame):
         # width three ways, so the cards stay the same size whatever the window does
         # mode 1 across the top; below it a narrow "long edge" column on the left and
         # modes 2 + 3 stacked on the right, all four blocks the same height
-        unit = int(80 * app.sx)
+        # 98 instead of 80: the "Cap + format rules" card carries a two-line
+        # description (the one-line variant cut it off at "grey ->").
+        unit = int(98 * app.sx)
 
         tier.configure(height=unit)
         tier.pack_propagate(False)
@@ -492,7 +494,7 @@ class ModePanel(tk.Frame):
         self.card_agg = Card(stack, app, "mode.agg")
         self.card_agg.pack(fill="both", expand=True, pady=(6, 0))
         self.card_agg.pack_propagate(False)
-        self.desc_agg = RichDesc(self.card_agg.body, app, self, lines=1)
+        self.desc_agg = RichDesc(self.card_agg.body, app, self, lines=2)
         self.desc_agg.pack(fill="x", pady=(2, 0))
         self.desc_agg.bind_text("mode.agg.desc", cap=True)
         self._bind_card(self.card_agg, lite.MODE_AGGRESSIVE)
@@ -572,20 +574,23 @@ class ModePanel(tk.Frame):
 
 
 class MipsPage(_Page):
-    suffixes = SUFFIX_TEX
+    """Mipmap check & fill, one row per .ytd.
+
+    The page only accepts .ytd files.  Selecting a file means "fill this
+    dictionary by the measured in-game rule": the chain stops when the shorter
+    side reaches 4; 1-mip textures (badges, dials, ...) and script_rt targets
+    are left alone, as are chains that are already longer than the convention.
+    """
+
+    suffixes = SUFFIX_YTD
     file_title = "mips.files"
 
     def __init__(self, app, parent):
         super().__init__(app, parent)
-        self.rows = []            # (file, name, width, height, fmt, have, need, rowid)
-        self.checked = set()      # (file, name)
-        self.scanned = {}         # path -> result dict
-        self.filters = {
-            "big": tk.BooleanVar(value=False),
-            "raw": tk.BooleanVar(value=False),
-            "mid": tk.BooleanVar(value=False),
-            "alpha": tk.BooleanVar(value=False),
-        }
+        self.rows = []            # [path, texture_count, missing_count, rowid]
+        self.checked = set()      # paths selected for a fill
+        self.scanned = {}         # path -> inspect result
+        self._fail_note = ""      # why the last fill skipped a file (stays visible after re-check)
 
         self.report_card = Card(self.right, app, "report")
         self.report_card.pack(fill="both", expand=True)
@@ -593,17 +598,7 @@ class MipsPage(_Page):
         tools = tk.Frame(self.report_card.body, bg=app.c("card"))
         tools.pack(fill="x")
         app.style_widget(tools, "card")
-        self.filter_btn = tk.Menubutton(tools, text="", bg=app.c("card"), fg=app.c("dim"),
-                                        activebackground=app.c("hover"), bd=0, relief="flat",
-                                        font=_font(8), indicatoron=True, anchor="w", padx=8)
-        app.bind_text(self.filter_btn, "mips.filter")
-        self.menu = tk.Menu(self.filter_btn, tearoff=0)
-        for kind, key in (("big", "mips.f_long"), ("raw", "mips.f_raw"),
-                          ("mid", "mips.f_mid"), ("skip", "mips.f_skip")):
-            self.menu.add_command(label=app.t(key), command=lambda k=kind: self.bulk(k))
-        self.filter_btn.configure(menu=self.menu)
-        self.filter_btn.pack(side="left")
-        app._button(tools, app.t("mips.all"), self.select_all).pack(side="left", padx=(8, 0))
+        app._button(tools, app.t("mips.all"), self.select_all).pack(side="left")
         app._button(tools, app.t("mips.none"), self.select_none).pack(side="left", padx=(6, 0))
         self.count = tk.Label(tools, text="", bg=app.c("card"), fg=app.c("faint"),
                               font=_font(8), anchor="e")
@@ -617,13 +612,13 @@ class MipsPage(_Page):
         app.style_widget(wrap, "inset")
 
         style = app.tree_style()
-        self.tree = tk.ttk.Treeview(wrap, columns=("sel", "file", "tex", "size", "fmt", "mips"),
+        self.columns = (("sel", "mips.c_sel", 30), ("file", "mips.c_file", 330),
+                        ("tex", "mips.c_tex", 90), ("mips", "mips.c_mips", 110))
+        self.tree = tk.ttk.Treeview(wrap, columns=tuple(col for col, _key, _w in self.columns),
                                     show="headings", style=style, selectmode="none")
-        for col, key, width in (("sel", "mips.c_sel", 30), ("file", "mips.c_file", 150),
-                                ("tex", "mips.c_tex", 170), ("size", "mips.c_size", 92),
-                                ("fmt", "mips.c_fmt", 92), ("mips", "mips.c_mips", 82)):
+        for col, key, width in self.columns:
             self.tree.heading(col, text=app.t(key))
-            self.tree.column(col, width=width, anchor="w", stretch=(col in ("tex", "file")))
+            self.tree.column(col, width=width, anchor="w", stretch=(col == "file"))
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview,
                            style=app.scroll_style())
         self.tree.configure(yscrollcommand=sb.set)
@@ -631,7 +626,6 @@ class MipsPage(_Page):
         self.tree.pack(side="left", fill="both", expand=True, padx=6, pady=6)
         self.tree.tag_configure("missing", foreground=app.c("danger"))
         self.tree.tag_configure("ok", foreground=app.c("dim"))
-        self.tree.tag_configure("fixed", foreground=app.c("green"))
         self.tree.tag_configure("odd", background=app.c("hover"))
         self.tree.tag_configure("even", background=app.c("inset"))
         self.tree.bind("<Button-1>", self._toggle_row)
@@ -678,13 +672,10 @@ class MipsPage(_Page):
 
     # -- files -----------------------------------------------------------
     def pick(self):
-        return _pick_files(self.app, self.app.t("mips.add"), [("textures", "*.dds *.ytd"), ("all", "*.*")])
+        return _pick_files(self.app, self.app.t("mips.add"), [("texture dictionary", "*.ytd")])
 
     def pick_dir(self):
         return _walk(_pick_dir(self.app, self.app.t("mips.add_dir")), self.suffixes)
-
-    def _after_add(self):
-        pass
 
     def _cleared(self):
         self.rows = []
@@ -701,10 +692,10 @@ class MipsPage(_Page):
         if not sel:
             return
         path = self.files[sel[0]]
-        for file, _name, _w, _h, _f, _have, _need, rowid in self.rows:
-            if file == path:
-                self.tree.see(rowid)
-                self.tree.selection_set(rowid)
+        for row in self.rows:
+            if row[0] == path and row[3]:
+                self.tree.see(row[3])
+                self.tree.selection_set(row[3])
                 break
 
     # -- checking --------------------------------------------------------
@@ -728,157 +719,109 @@ class MipsPage(_Page):
         self.checked.clear()
         for item in self.tree.get_children():
             self.tree.delete(item)
-        total = 0
         for path in self.files:
             res = self.scanned.get(path)
             if not res:
                 continue
-            for tex in res["textures"]:
-                need = max(tex.width, tex.height).bit_length()
-                have = tex.mips
-                total += 1
-                self.rows.append([path, tex.name, tex.width, tex.height, tex.format, have, need, None])
+            textures = res.get("textures") or []
+            missing = sum(1 for tex in textures
+                          if lite.needs_mips(tex.width, tex.height, tex.mips, tex.name))
+            self.rows.append([path, len(textures), missing, None])
         self.render_rows()
-        missing = sum(1 for row in self.rows
-                      if lite.needs_mips(row[2], row[3], row[5], row[1]))
-        self.summary.configure(text=self.app.t("mips.done", n=total, bad=missing, ok=total - missing))
+        bad = sum(1 for row in self.rows if row[2])
+        self.summary.configure(text=self.app.t("mips.done", n=len(self.rows),
+                                               bad=bad, ok=len(self.rows) - bad))
         self.set_bar(1, 1)
-
-    def _wanted(self, row):
-        _file, name, width, height, fmt, have, need, _rowid = row
-        long_side = max(width, height)
-        if have >= need:
-            return False
-        if self.filters["big"].get() and long_side >= 1024 and (need - have) >= 3:
-            return True
-        if self.filters["raw"].get() and lite.BLOCK_BYTES.get(str(fmt).upper().replace("D3DFMT_", ""), 0) >= 4:
-            return True
-        if self.filters["mid"].get() and 512 <= long_side < 1024:
-            return True
-        if self.filters["alpha"].get() and "hair" in name.lower():
-            return True
-        if not any(var.get() for var in self.filters.values()):
-            return True
-        return False
 
     def render_rows(self):
         for rowid in self.tree.get_children():
             self.tree.delete(rowid)
         for row in self.rows:
-            path, name, width, height, fmt, have, need, _ = row
-            key = (path, name)
-            mark = "☑" if key in self.checked else "☐"
-            tag = "missing" if lite.needs_mips(width, height, have, name) else "ok"
-            rowid = self.tree.insert("", "end", values=(mark, os.path.basename(path), name,
-                                                        "%dx%d" % (width, height),
-                                                        str(fmt).replace("D3DFMT_", ""),
-                                                        "%d/%d" % (have, need)),
-                                   tags=("odd" if len(self.tree.get_children()) % 2 else "even", tag))
-            row[7] = rowid
+            path, ntex, missing, _ = row
+            mark = "☑" if path in self.checked else "☐"
+            tag = "missing" if missing else "ok"
+            rowid = self.tree.insert("", "end",
+                                     values=(mark, os.path.basename(path), ntex, missing),
+                                     tags=("odd" if len(self.tree.get_children()) % 2 else "even", tag))
+            row[3] = rowid
         self._count()
 
     def _count(self):
-        total = len(self.rows)
-        picked = len(self.checked)
-        self.count.configure(text=self.app.t("mips.count", n=picked, m=total))
+        self.count.configure(text=self.app.t("mips.count", n=len(self.checked), m=len(self.rows)))
 
-    def _mark(self, row, on):
-        key = (row[0], row[1])
-        rowid = row[7]
+    def _set_mark(self, row, on):
+        rowid = row[3]
         if not rowid:
             return
         if on:
-            self.checked.add(key)
+            self.checked.add(row[0])
             self.tree.set(rowid, "sel", "☑")
         else:
-            self.checked.discard(key)
+            self.checked.discard(row[0])
             self.tree.set(rowid, "sel", "☐")
 
     def select_all(self):
         if self.busy:
             return
         for row in self.rows:
-            self._mark(row, True)
+            self._set_mark(row, True)
         self._count()
 
     def select_none(self):
         if self.busy:
             return
         for row in self.rows:
-            self._mark(row, False)
-        self._count()
-
-    def bulk(self, kind):
-        if self.busy:
-            return
-        raw = ("A8R8G8B8", "B8G8R8A8", "A8B8G8R8", "X8R8G8B8", "R8G8B8A8")
-        for row in self.rows:
-            _path, name, width, height, fmt, have, need, _row = row
-            long_side = max(width, height)
-            norm = str(fmt).upper().replace("D3DFMT_", "")
-            if kind == "big":
-                on = long_side >= 1024 and (need - have) >= 3
-            elif kind == "raw":
-                on = norm in raw
-            elif kind == "mid":
-                on = 512 <= long_side < 1024
-            else:  # skip: drop alpha / hair style half transparent sets
-                on = "hair" in str(name).lower() or "alpha" in str(name).lower()
-            if kind == "skip":
-                if on:
-                    self._mark(row, False)
-            elif on:
-                self._mark(row, True)
+            self._set_mark(row, False)
         self._count()
 
     def _toggle_row(self, event):
         col = self.tree.identify_column(event.x)
         rowid = self.tree.identify_row(event.y)
-        if not rowid:
+        if not rowid or col != "#1":
             return
-        if col not in ("#1",):
-            return
-        values = self.tree.item(rowid, "values")
-        path = None
         for row in self.rows:
-            if row[7] == rowid:
-                path = row
+            if row[3] == rowid:
+                self._set_mark(row, row[0] not in self.checked)
                 break
-        if not path:
-            return
-        key = (path[0], path[1])
-        if key in self.checked:
-            self.checked.discard(key)
-            self.tree.item(rowid, values=("☐",) + tuple(values[1:]))
-        else:
-            self.checked.add(key)
-            self.tree.item(rowid, values=("☑",) + tuple(values[1:]))
+        self._count()
 
     # -- fixing ----------------------------------------------------------
     def fix(self):
         if self.busy:
             return
-        picked = {}
-        for path, name in self.checked:
-            picked.setdefault(path, set()).add(name)
+        picked = sorted(self.checked)
         if not picked:
             self.state.configure(text=self.app.t("mips.pick"))
             return
+        # Files already at their full chain have nothing to add; calling fix_mips on
+        # them would export every texture to DDS just to return "nothing to fix".
+        missing = {row[0]: row[2] for row in self.rows}
+        picked = [path for path in picked if missing.get(path, 1) > 0]
+        if not picked:
+            self.state.configure(text=self.app.t("mips.clean"))
+            return
         texconv = self.app.texconv
-        files = list(picked.items())
+        files = list(picked)
 
         def work():
             done = 0
             made = []
-            for index, (path, names) in enumerate(files, start=1):
+            failed = []
+            for index, path in enumerate(files, start=1):
                 if self.stop_flag:
                     break
-                self.log("fixing %s (%d texture(s))" % (os.path.basename(path), len(names)))
-                out, report = lite.fix_mips(
-                    path, texconv=texconv,
-                    progress=lambda done, total, *_rest: self.tick(
-                        index - 1 + done / float(max(1, total)), len(files)),
-                    only=names, inplace=True)
+                self.log("fixing %s" % os.path.basename(path))
+                try:
+                    out, report = lite.fix_mips(
+                        path, texconv=texconv,
+                        progress=lambda done, total, *_rest: self.tick(
+                            index - 1 + done / float(max(1, total)), len(files)),
+                        inplace=True)
+                except Exception as exc:      # noqa: BLE001 - one bad file must not end the batch
+                    failed.append((path, str(exc)))
+                    self.log("err %s: %s" % (os.path.basename(path), exc))
+                    self.tick(index, len(files))
+                    continue
                 if out:
                     self.log("ok %s -> %s" % (os.path.basename(path), os.path.basename(out)))
                     made.append((path, out))
@@ -886,25 +829,43 @@ class MipsPage(_Page):
                 else:
                     self.log("skip %s: %s" % (os.path.basename(path), report.strip()))
                 self.tick(index, len(files))
-            self._events.put(("fixed", (done, made)))
+            self._events.put(("fixed", (done, made, failed)))
 
         self.spawn(work)
+
+    def _describe_failures(self, failed):
+        """One short line for the state label: one bad name must not hide the rest."""
+        items = []
+        for path, msg in failed:
+            name = os.path.basename(path)
+            if "outside ASCII" in msg:
+                items.append(self.app.t("mips.unicode_item", name=name))
+            else:
+                reason = (msg or "").strip().splitlines()[0][:120] if (msg or "").strip() else "error"
+                items.append("%s (%s)" % (name, reason))
+        return self.app.t("mips.not_written", detail="; ".join(items))
 
     def _finished(self, payload=None):
         if payload and payload[0] == "scan":
             self._on_scan_done()
             self.scanned = {}
+            if self._fail_note:
+                self.state.configure(text=self._fail_note)
+                return
         elif payload and payload[0] == "fixed":
-            done, made = payload[1]
+            done, made, failed = payload[1]
             for old_path, new_path in made:
                 if old_path in self.files:
                     self.files[self.files.index(old_path)] = new_path
                 meta = getattr(self, "meta", None)
                 if isinstance(meta, dict):
                     meta.pop(old_path, None)
+            self._fail_note = self._describe_failures(failed) if failed else ""
             self.summary.configure(text=self.app.t("mips.fixed", n=done, out=""))
             self.note.configure(text="%d file(s)" % len(self.files) if self.files else "")
             self.scanned.clear()
+            if self._fail_note:
+                self.state.configure(text=self._fail_note)
             self.frame.after(80, self.check)
             return
         self.state.configure(text="")
@@ -921,17 +882,9 @@ class MipsPage(_Page):
 
     def retranslate(self):
         super().retranslate()
-        self.filter_btn.configure(text=self.app.t("mips.filter"))
-        menu = self.filter_btn.nametowidget(self.filter_btn["menu"])
-        labels = ("mips.f_long", "mips.f_raw", "mips.f_mid", "mips.f_alpha")
-        for index, key in enumerate(labels):
-            menu.entryconfigure(index, label=self.app.t(key))
-        for index, key in enumerate(("mips.f_long", "mips.f_raw", "mips.f_mid", "mips.f_skip")):
-            self.menu.entryconfigure(index, label=self.app.t(key))
-        self._count()
-        for col, key in (("sel", "mips.c_sel"), ("file", "mips.c_file"), ("tex", "mips.c_tex"),
-                         ("size", "mips.c_size"), ("fmt", "mips.c_fmt"), ("mips", "mips.c_mips")):
+        for col, key, _width in self.columns:
             self.tree.heading(col, text=self.app.t(key))
+        self._count()
 
 
 class YtdPage(_Page):
@@ -1077,8 +1030,6 @@ class YtdPage(_Page):
             file_before = 0
             done = 0
             lines = []
-            raw = ("A8R8G8B8", "B8G8R8A8", "A8B8G8R8", "X8R8G8B8", "R8G8B8A8")
-            keep = ("spec", "gloss", "dirt", "decal", "mask", "script_rt")
             for index, path in enumerate(files, start=1):
                 if self.stop_flag:
                     break
@@ -1087,33 +1038,25 @@ class YtdPage(_Page):
                     self.log("err %s: no texture info" % os.path.basename(path))
                     self.tick(index, len(files))
                     continue
-                b = a = 0
-                for tex in textures:
-                    fmt = str(tex.format).upper().replace("D3DFMT_", "")
-                    before_bytes = int(getattr(tex, "bytes", 0) or 0)
-                    if not before_bytes:
-                        before_bytes = lite.tex_bytes(tex.width, tex.height, fmt, tex.mips)
-                    b += before_bytes
-                    target = lite.target_size(tex.width, tex.height, mode, cap)
-                    new_fmt = fmt
-                    lower = str(tex.name).lower()
-                    if mode == lite.MODE_AGGRESSIVE and not any(word in lower for word in keep):
-                        if fmt in raw:
-                            new_fmt = "DXT5"
-                    if target is None and new_fmt == fmt:
-                        a += before_bytes
-                        continue
-                    width, height = target or (tex.width, tex.height)
-                    mips = 1 if tex.mips <= 1 else max(1, max(width, height).bit_length())
-                    a += lite.tex_bytes(width, height, new_fmt, mips)
+                entries = [lite.Entry(name=tex.name, file=tex.name, width=tex.width,
+                                      height=tex.height, mips=tex.mips, format=str(tex.format),
+                                      usage=str(getattr(tex, "usage", "") or ""))
+                           for tex in textures]
+                # Analyze has no pixel probe: unknown alpha is assumed present
+                # (conservative DXT5), the same default make_lite uses when a
+                # probe fails.  Format/mip rules are exactly lite.plan's.
+                steps = lite.plan(entries, mode, cap, pixels=None)
+                b = sum(int(getattr(tex, "bytes", 0) or 0) or lite.step_bytes(step, False)
+                        for tex, step in zip(textures, steps))
+                a = sum(lite.step_bytes(step, True) for step in steps)
                 before += b
                 after += a
                 size = os.path.getsize(path)
                 file_before += size
                 ratio = (a / float(b)) if b else 1.0
-                lines.append("[%d/%d] %s  %.1f MB -> %.1f MB (-%d%%)" % (
+                lines.append("[%d/%d] %s  %.1f MB -> ~%.1f MB (%+d%%)" % (
                     index, len(files), os.path.basename(path), size / 1048576.0,
-                    size * ratio / 1048576.0, round((1 - ratio) * 100)))
+                    size * ratio / 1048576.0, round((ratio - 1) * 100)))
                 done += 1
                 self.tick(index, len(files))
             for line in lines[:80]:
@@ -1126,12 +1069,13 @@ class YtdPage(_Page):
         before, after, file_before, done = payload
         if done:
             ratio = (after / float(before)) if before else 1.0
-            self.summary.configure(text="%s\n%s" % (
+            self.summary.configure(text="%s\n%s\n%s" % (
                 self.app.t("ytd.mem", before=before / 1048576.0, after=after / 1048576.0,
-                           pct=round((after - before) * 100.0 / before) if before else 0),
+                           pct="%+d" % (round((after - before) * 100.0 / before) if before else 0)),
                 self.app.t("ytd.file", before=file_before / 1048576.0,
                            after=file_before * ratio / 1048576.0,
-                           pct=round((ratio - 1) * 100))))
+                           pct="%+d" % round((ratio - 1) * 100)),
+                self.app.t("ytd.est_note")))
         self.set_state("")
         self.set_bar(1, 1)
 
@@ -1193,11 +1137,14 @@ class YtdPage(_Page):
         lines = [self.app.t("ytd.done", done=done, failed=failed, skipped=skipped)]
         if mem_before:
             lines.append(self.app.t("ytd.mem", before=mem_before, after=mem_after,
-                                    pct=round((mem_after - mem_before) * 100.0 / mem_before)))
+                                    pct="%+d" % round((mem_after - mem_before) * 100.0 / mem_before)))
         if before:
             lines.append(self.app.t("ytd.file", before=before / 1048576.0, after=after / 1048576.0,
-                                    pct=round((after - before) * 100.0 / before)))
-        lines.append(self.app.t("ytd.disk_note"))
+                                    pct="%+d" % round((after - before) * 100.0 / before)))
+        if failed:
+            lines.append(self.app.t("ytd.fail_note"))
+        if done:
+            lines.append(self.app.t("ytd.disk_note"))
         self.summary.configure(text="\n".join(lines))
         self.set_state("")
 
@@ -2111,6 +2058,7 @@ class RpfDiagPage(_Page):
         self.info_cb.configure(text=t("rpfdiag.show_info"))
         self.add_btn.configure(text=t("rpf.add"))
         self.add_dir_btn.configure(text=t("rpf.add_dir"))
+        self._refresh_report()
 
     def diagnose(self):
         paths = list(self.files)
@@ -2126,16 +2074,14 @@ class RpfDiagPage(_Page):
         self.set_state(self.app.t("rpfdiag.running"))
 
         def work():
-            rows = []
-            errors = warns = notes = 0
+            results = []
             for path in paths:
                 name = os.path.basename(path)
                 try:
                     with open(path, "rb") as stream:
                         data = stream.read()
                 except OSError as exc:
-                    rows.append(("err", "ERROR OPEN  %s: %s" % (name, exc)))
-                    errors += 1
+                    results.append({"name": name, "open_error": str(exc)})
                     continue
                 count = 0
                 try:
@@ -2143,46 +2089,74 @@ class RpfDiagPage(_Page):
                     count = sum(1 for _p, e in rpf7.walk(entries) if e["kind"] != "dir")
                 except Exception:  # noqa: BLE001 - audit reports the reason below
                     pass
-                rows.append(("title", "%s  (%d entries)" % (name, count)))
                 try:
                     issues = rpf_audit.audit_bytes(data, name, deep)
                 except Exception as exc:  # noqa: BLE001 - defensive only
                     issues = [rpf_audit.Issue("ERROR", "RPF-UNREADABLE", name, str(exc))]
-                pkg_errors = pkg_warns = 0
-                for issue in issues:
-                    detail = issue.detail or ""
-                    if issue.level == "ERROR":
-                        errors += 1
-                        pkg_errors += 1
-                        tag = "err"
-                    elif issue.level == "WARN":
-                        warns += 1
-                        pkg_warns += 1
-                        tag = "warn"
-                    else:
-                        notes += 1
-                        tag = "info"
-                    line = "  %-5s %s" % (issue.level, issue.rule)
-                    where = issue.path if issue.path and issue.path != name else ""
-                    if where:
-                        line += "  " + where
-                    if detail:
-                        line += "  " + detail
-                    rows.append((tag, line))
-                if not pkg_errors and not pkg_warns:
-                    rows.append(("ok", "  OK"))
-            summary = "%d archive(s): %d error(s), %d warning(s), %d note(s)" % (
-                len(paths), errors, warns, notes)
-            self.frame.after(0, lambda: self._show(rows, summary))
+                results.append({"name": name, "count": count, "issues": issues})
+            self.frame.after(0, lambda: self._show(results))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _show(self, rows, summary):
+    def _rows_for(self, results):
+        """(tag, line) rows for the stored results in the current UI language."""
+        rows = []
+        errors = warns = notes = 0
+        lang = self.app.lang
+        for item in results:
+            name = item["name"]
+            if "open_error" in item:
+                rows.append(("err", "ERROR OPEN  %s: %s" % (name, item["open_error"])))
+                errors += 1
+                continue
+            rows.append(("title", self.app.t("rpfdiag.entries", name=name,
+                                             count=item["count"])))
+            pkg_errors = pkg_warns = 0
+            for issue in item["issues"]:
+                detail = issue.detail or ""
+                if lang == "zh" and issue.detail_zh:
+                    detail = issue.detail_zh
+                if issue.level == "ERROR":
+                    errors += 1
+                    pkg_errors += 1
+                    tag = "err"
+                elif issue.level == "WARN":
+                    warns += 1
+                    pkg_warns += 1
+                    tag = "warn"
+                else:
+                    notes += 1
+                    tag = "info"
+                line = "  %-5s %s" % (issue.level, issue.rule)
+                where = issue.path if issue.path and issue.path != name else ""
+                if where:
+                    line += "  " + where
+                if detail:
+                    line += "  " + detail
+                rows.append((tag, line))
+            if not pkg_errors and not pkg_warns:
+                rows.append(("ok", self.app.t("rpfdiag.ok")))
+        return rows, errors, warns, notes
+
+    def _refresh_report(self, force=False):
+        """Rebuild the report text in the current language from the stored results."""
+        if getattr(self, "busy", False) and not force:
+            return
+        results = getattr(self, "_last_results", None)
+        if results is None:
+            return
+        rows, errors, warns, notes = self._rows_for(results)
         self._last_rows = rows
         self._render()
-        self.summary.configure(text=summary)
-        self.set_state("")
+        self.summary.configure(text=self.app.t(
+            "rpfdiag.summary", archives=len(results), errors=errors,
+            warnings=warns, notes=notes))
+
+    def _show(self, results):
+        self._last_results = results
         self._set_busy(False)
+        self._refresh_report(force=True)
+        self.set_state("")
 
     def _rerender(self):
         self._render()

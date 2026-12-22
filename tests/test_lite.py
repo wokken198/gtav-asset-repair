@@ -1,5 +1,7 @@
 import os
+import struct
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -47,15 +49,20 @@ class TargetSizeTest(unittest.TestCase):
 
 
 class PlanTest(unittest.TestCase):
-    def test_small_textures_are_skipped_in_every_mode(self):
-        steps = lite.plan([entry(width=512, height=512)], "agg", 1024)
+    def test_small_textures_are_not_resized_but_agg_can_reformat(self):
+        steps = lite.plan([entry(width=512, height=512)], "cap", 1024)
         self.assertTrue(steps[0].skip)
         self.assertIn("below", steps[0].reason)
+        steps = lite.plan([entry(width=512, height=512, fmt="D3DFMT_DXT5", mips=10)], "agg", 1024,
+                          pixels={"tex": (False, False)})
+        self.assertFalse(steps[0].resize)
+        self.assertTrue(steps[0].reformat)
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
 
     def test_resize_rebuilds_the_mip_chain(self):
         steps = lite.plan([entry(width=2048, height=2048, mips=12)], "cap", 1024)
         step = steps[0]
-        self.assertEqual((step.new_width, step.new_height, step.new_mips), (1024, 1024, 11))
+        self.assertEqual((step.new_width, step.new_height, step.new_mips), (1024, 1024, 9))
 
     def test_single_mip_stays_single(self):
         steps = lite.plan([entry(width=2048, height=2048, mips=1)], "cap", 1024)
@@ -85,10 +92,113 @@ class PlanTest(unittest.TestCase):
                           pixels={"body": (True, False)})
         self.assertFalse(steps[0].reformat)
 
-    def test_spec_like_names_keep_their_format(self):
+    def test_spec_like_names_are_not_exempt(self):
         steps = lite.plan([entry(name="body_spec", fmt="D3DFMT_DXT5")], "agg", 1024,
                           pixels={"body_spec": (False, False)})
+        self.assertTrue(steps[0].reformat)
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
+
+    def test_uncompressed_opaque_becomes_bc1(self):
+        steps = lite.plan([entry(name="body", fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={"body": (False, False)})
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
+
+    def test_uncompressed_normal_becomes_bc5(self):
+        steps = lite.plan([entry(name="body_any", fmt="D3DFMT_A8R8G8B8", usage="NORMAL")],
+                          "agg", 1024, pixels={"body_any": (False, False)})
+        self.assertEqual(steps[0].new_format, "D3DFMT_ATI2")
+
+    def test_uncompressed_grey_becomes_bc4(self):
+        steps = lite.plan([entry(name="mask_any", fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={"mask_any": (False, True)})
+        self.assertEqual(steps[0].new_format, "D3DFMT_ATI1")
+
+    def test_script_rt_is_never_reformatted(self):
+        steps = lite.plan([entry(name="script_rt_dials_x", width=1024, height=512,
+                                 fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={"script_rt_dials_x": (True, False)})
         self.assertFalse(steps[0].reformat)
+
+    def test_already_compressed_stays(self):
+        for fmt in ("D3DFMT_BC7", "D3DFMT_ATI2", "D3DFMT_ATI1"):
+            steps = lite.plan([entry(name="body", fmt=fmt)], "agg", 1024,
+                              pixels={"body": (True, False)})
+            self.assertFalse(steps[0].reformat)
+
+
+class TexBytesTest(unittest.TestCase):
+    def test_uncompressed_counts_bytes_per_pixel(self):
+        # 1024x1024 A8R8G8B8 with the full 11 levels: 4 bytes per pixel.  The old
+        # block formula returned 16x less, which made every conversion look like
+        # growth in the Analyze report.
+        self.assertEqual(lite.tex_bytes(1024, 1024, "D3DFMT_A8R8G8B8", 11), 5592404)
+        self.assertEqual(lite.tex_bytes(1024, 1024, "A8R8G8B8", 11), 5592404)
+        self.assertEqual(lite.tex_bytes(32, 32, "A8", 1), 1024)
+
+    def test_block_formats_use_their_block_size(self):
+        self.assertEqual(lite.tex_bytes(1024, 1024, "BC7", 11), 1398128)
+        self.assertEqual(lite.tex_bytes(1024, 1024, "D3DFMT_BC7", 11), 1398128)
+        self.assertEqual(lite.tex_bytes(512, 512, "D3DFMT_DXT5", 10), 349552)
+        self.assertEqual(lite.tex_bytes(512, 512, "BC4", 10), 174776)
+
+    def test_format_name_aliases_agree(self):
+        for names in (("D3DFMT_DXT1", "BC1", "BC1_UNORM", "DXT1"),
+                      ("D3DFMT_ATI2", "BC5", "BC5U", "ATI2"),
+                      ("D3DFMT_ATI1", "BC4", "BC4U", "ATI1")):
+            values = {lite.tex_bytes(256, 128, name, 9) for name in names}
+            self.assertEqual(len(values), 1, names)
+
+    def test_block_rows_round_up_like_the_gpu(self):
+        self.assertEqual(lite.tex_bytes(4, 4, "DXT5", 1), 16)
+        self.assertEqual(lite.tex_bytes(5, 5, "DXT5", 1), 64)
+
+    def test_uncompressed_to_bc3_shrinks_the_total(self):
+        steps = lite.plan([entry(name="body", fmt="D3DFMT_A8R8G8B8", width=1024, height=1024,
+                                  mips=11)], "agg", 1024, pixels={"body": (True, False)})
+        before, after = lite.totals(steps)
+        self.assertLess(after, before)
+
+
+def _dds_header(fourcc):
+    header = bytearray(128)
+    header[0:4] = b"DDS "
+    struct.pack_into("<I", header, 4, 124)
+    struct.pack_into("<I", header, 12, 8)      # height
+    struct.pack_into("<I", header, 16, 8)      # width
+    struct.pack_into("<I", header, 28, 1)      # mip count
+    struct.pack_into("<I", header, 80, 0x4)    # DDPF_FOURCC
+    header[84:88] = fourcc
+    return bytes(header)
+
+
+class ReadDdsFourCCTest(unittest.TestCase):
+    def test_texconv_bc4u_bc5u_aliases(self):
+        from gtav_asset_repair import ytd_write
+        for fourcc, expected in ((b"BC4U", "BC4"), (b"BC5U", "BC5"), (b"ATI1", "BC4"),
+                                 (b"ATI2", "BC5")):
+            fh = tempfile.NamedTemporaryFile(suffix=".dds", delete=False)
+            fh.write(_dds_header(fourcc) + b"\0" * 64)
+            fh.close()
+            self.addCleanup(os.unlink, fh.name)
+            width, height, mips, fmt, payload = ytd_write.read_dds(fh.name)
+            self.assertEqual((width, height, mips), (8, 8, 1))
+            self.assertEqual(fmt.name, expected, fourcc)
+            self.assertEqual(len(payload), 64)
+
+
+class ReportHeaderTest(unittest.TestCase):
+    def test_inplace_report_uses_the_size_sampled_before_the_write(self):
+        steps = lite.plan([entry(name="body", fmt="D3DFMT_A8R8G8B8", width=1024, height=1024,
+                                  mips=11)], "agg", 1024, pixels={"body": (True, False)})
+        fh = tempfile.NamedTemporaryFile(suffix=".ytd", delete=False)
+        fh.write(b"\0" * 1048576)
+        fh.close()
+        self.addCleanup(os.unlink, fh.name)
+        text = lite.report_header(steps, fh.name, fh.name, before_file=2097152)
+        line = next(l for l in text.splitlines() if l.startswith("file"))
+        self.assertIn("2.0 MB", line)
+        self.assertIn("1.0 MB", line)
+        self.assertIn("-50%", line)
 
 
 if __name__ == "__main__":

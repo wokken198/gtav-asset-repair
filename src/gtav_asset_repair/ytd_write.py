@@ -50,6 +50,10 @@ _TEXCONV_TO_FORMAT = {
     "R16G16B16A16_FLOAT": "R16G16B16A16_FLOAT",
 }
 
+# texconv emits these D3D10 fourCC names for the BC4 / BC5 block layouts that
+# GTA (and fivefury's table) calls ATI1 / ATI2.
+_FOURCC_ALIASES = {b"BC4U": b"ATI1", b"BC5U": b"ATI2"}
+
 
 class LegacyNotSupported(RuntimeError):
     """A gen8 dictionary was passed; its header fields are not preserved yet."""
@@ -492,7 +496,7 @@ def read_dds(path: str):
     a stock GTA normal map can be `R16G16B16A16_UNORM` (DXGI 65) and the narrow
     table rejects it.
     """
-    importlib.import_module("fivefury.ytd.defs")
+    _y()                              # also puts the vendored directory on sys.path
     defs = importlib.import_module("fivefury.ytd.defs")
     with open(path, "rb") as f:
         raw = f.read()
@@ -511,7 +515,10 @@ def read_dds(path: str):
             raise ValueError(f"{path}: unsupported DXGI format {dxgi}")
         offset = 148
     elif len(fourcc) == 4 and fourcc.strip(b"\0") and not fourcc.startswith(b"\0"):
-        code = struct.unpack("<I", fourcc)[0]
+        # texconv writes D3D10 names (BC4U / BC5U) where fivefury's table only
+        # lists the ATI1 / ATI2 spellings GTA stores.  Same block layout, so the
+        # alias is lossless; without it the read-back fails on every BC4/BC5.
+        code = struct.unpack("<I", _FOURCC_ALIASES.get(fourcc, fourcc))[0]
         fmt = defs._FOURCC_TO_FORMAT.get(code)
         if fmt is None:
             raise ValueError(f"{path}: unsupported fourCC {fourcc!r}")

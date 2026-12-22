@@ -20,8 +20,12 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 class TestConvertPage(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "needs a Windows Tk display")
     def test_page_is_visible_and_the_report_follows_the_language(self):
-        from gtav_asset_repair import gui
+        from gtav_asset_repair import gui, settings
 
+        # App() loads the user's %APPDATA% config and sets the process-global keep_bak
+        # switch; restore it so later tests do not inherit a user's "no .bak" setting.
+        keep_bak = settings.KEEP_BAK
+        self.addCleanup(settings.set_keep_bak, keep_bak)
         app = gui.App()
         try:
             app.show_page("convert")

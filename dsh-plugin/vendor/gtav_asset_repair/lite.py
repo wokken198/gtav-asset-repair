@@ -33,7 +33,14 @@ MIN_SIDE = 1024
 
 
 NORMAL_HINTS = ("_n", "_nrm", "_normal", "normal")
-KEEP_FORMAT_HINTS = ("spec", "gloss", "dirt", "decal", "_s_", "mask", "script_rt")
+KEEP_FORMAT_HINTS = ("script_rt",)
+
+# Already-compressed formats are never re-encoded; only opaque DXT5 -> DXT1.
+COMPRESSED_FORMATS = ("DXT1", "DXT2", "DXT3", "DXT4", "DXT5", "ATI1", "ATI2",
+                      "BC1", "BC2", "BC3", "BC4", "BC5", "BC6H", "BC7")
+# 32-bit uncompressed formats the in-game rule converts by content.
+UNCOMPRESSED_FORMATS = ("A8R8G8B8", "A8B8G8R8", "B8G8R8A8", "R8G8B8A8",
+                        "X8R8G8B8", "B8G8R8X8")
 
 if sys.platform == "win32":
     _NO_WINDOW = subprocess.CREATE_NO_WINDOW
@@ -72,29 +79,32 @@ class Step:
         return (self.resize or self.reformat) and not self.skip
 
 
-MIP_MIN_SIDE = 256
-
-
 def _mips_for(width: int, height: int) -> int:
-    return max(width, height).bit_length()
+    """In-game mip count: the chain stops when the shorter side reaches 4.
+
+    Measured on the retail 2015 / 2026 vehicle and ped archives
+    (docs/ingame-texture-format-rules.md section 11-12): 1024x1024 -> 9 levels,
+    512x512 -> 8, 256x128 -> 6, 4x4 -> 1. It is NOT a chain down to 1x1.
+    """
+    return max(1, min(int(width), int(height)).bit_length() - 2)
+
+
+target_mips = _mips_for
 
 
 def needs_mips(width: int, height: int, have: int, name: str = "") -> bool:
-    """True when a texture's mip chain is short *and* refilling it is worth it.
+    """True when a texture has a partial chain that the game convention says to fill.
 
-    A short chain only matters on textures the camera sees shrunken: small
-    sprites and icons stay sharp at their one level, and script render targets
-    are sampled live, so flagging them would send the user after files that
-    either cannot or should not gain mips.
+    Only 2+ level chains that stop before the short side reaches 4 are flagged.
+    A 1-level texture is intentional game content (badges, dials, mugshots,
+    tattoos ...), script_rt render targets are written at runtime, and chains
+    longer than the convention are left alone.
     """
-    long_side = max(int(width), int(height))
-    if long_side < MIP_MIN_SIDE:
-        return False
-    if have >= long_side.bit_length():
+    if have <= 1:
         return False
     if str(name).lower().startswith("script_rt"):
         return False
-    return True
+    return have < _mips_for(width, height)
 
 
 def _round4(value: int) -> int:
@@ -131,18 +141,40 @@ def _is_normal(entry: Entry) -> bool:
 
 
 def _keep_format(entry: Entry) -> bool:
+    """Runtime-rendered / explicitly "do not process" textures are left alone.
+
+    The in-game data marks script_rt_* dials as SKIPPROCESSING and the
+    uncompressed plate-font as SKIPPROCESSING too; SCRIPT is the script-written
+    usage.  Using the usage field avoids depending on modder-chosen names.
+    """
     name = entry.name.lower()
-    return any(hint in name for hint in KEEP_FORMAT_HINTS)
+    if any(hint in name for hint in KEEP_FORMAT_HINTS):
+        return True
+    return entry.usage.upper() in ("SKIPPROCESSING", "DONOTOPTIMIZE", "SCRIPT")
 
 
 def _format_for(entry: Entry, alpha_used: bool, grayscale: bool) -> str:
-    """Aggressive mode: the one format swap worth doing, guarded by name and pixels."""
-    if _is_normal(entry) or _keep_format(entry):
+    """Option 3: pick the in-game format for this texture.
+
+    Measured convention (docs section 5/7): opaque -> BC1 (DXT1), alpha -> BC3
+    (DXT5), normal -> BC5 (ATI2), single-channel grey -> BC4 (ATI1).  Already
+    compressed textures are not re-encoded (only opaque DXT5 drops to DXT1);
+    script_rt render targets are never touched.
+    """
+    if _keep_format(entry):
         return entry.format
-    fmt = entry.format.upper()
-    if fmt in ("D3DFMT_A8R8G8B8", "D3DFMT_A8B8G8R8", "A8R8G8B8", "B8G8R8A8"):
-        return "D3DFMT_DXT5"
-    if fmt == "D3DFMT_DXT5" and not alpha_used:
+    fmt = str(entry.format).upper().replace("D3DFMT_", "")
+    if fmt in COMPRESSED_FORMATS:
+        if fmt == "DXT5" and not alpha_used and not _is_normal(entry):
+            return "D3DFMT_DXT1"
+        return entry.format
+    if fmt in UNCOMPRESSED_FORMATS:
+        if _is_normal(entry):
+            return "D3DFMT_ATI2"
+        if alpha_used:
+            return "D3DFMT_DXT5"
+        if grayscale:
+            return "D3DFMT_ATI1"
         return "D3DFMT_DXT1"
     return entry.format
 
@@ -156,9 +188,9 @@ def plan(entries: Iterable[Entry], mode: str, cap: int = 2048,
         step = Step(entry=entry, new_width=entry.width, new_height=entry.height,
                     new_mips=entry.mips, new_format=entry.format)
         long_side = max(entry.width, entry.height)
-        if long_side < MIN_SIDE:
-            step.skip = not step.reformat
-            step.reason = "" if step.reformat else "below %d px" % MIN_SIDE
+        if mode != MODE_AGGRESSIVE and long_side < MIN_SIDE:
+            step.skip = True
+            step.reason = "below %d px" % MIN_SIDE
             steps.append(step)
             continue
         size = target_size(entry.width, entry.height, mode, cap)
@@ -175,29 +207,56 @@ def plan(entries: Iterable[Entry], mode: str, cap: int = 2048,
                 step.reformat = True
         if not (step.resize or step.reformat):
             step.skip = True
-            step.reason = "already within limit" if size is None else "no change"
+            step.reason = "no change"
         steps.append(step)
     return steps
 
 
-BLOCK_BYTES = {
-    "DXT1": 8, "BC1_UNORM": 8, "BC1_TYPELESS": 8,
-    "DXT5": 16, "BC3_UNORM": 16, "BC2_UNORM": 16,
-    "BC7_UNORM": 16, "BC5_UNORM": 16, "ATI2": 16,
-    "L8": 1, "A8": 1, "R8": 1,
-    "A8R8G8B8": 4, "B8G8R8A8": 4, "R8G8B8A8": 4,
+# Block-compressed formats: bytes per 4x4 block.
+BLOCK_BYTES = {"BC1": 8, "BC2": 16, "BC3": 16, "BC4": 8, "BC5": 16, "BC6H": 16, "BC7": 16}
+# Uncompressed formats: bytes per pixel.
+PIXEL_BYTES = {
+    "A8R8G8B8": 4, "A8B8G8R8": 4, "B8G8R8A8": 4, "B8G8R8X8": 4, "R8G8B8A8": 4, "X8R8G8B8": 4,
+    "R10G10B10A2": 4, "B5G6R5": 2, "B5G5R5A1": 2, "A1R5G5B5": 2, "R5G6B5": 2,
+    "R8": 1, "L8": 1, "A8": 1, "R8G8": 2, "R16_FLOAT": 2, "R16G16_FLOAT": 4,
+    "R16G16B16A16_FLOAT": 8, "R32_FLOAT": 4, "R32G32B32A32_FLOAT": 16,
+}
+# GTA / D3D9 and texconv spell the same format several ways.
+FORMAT_ALIASES = {
+    "DXT1": "BC1", "DXT2": "BC2", "DXT3": "BC2", "DXT4": "BC3", "DXT5": "BC3",
+    "ATI1": "BC4", "ATI2": "BC5", "BC4U": "BC4", "BC5U": "BC5", "BC6H_UF16": "BC6H",
 }
 
 
+def _fmt_name(fmt) -> str:
+    name = (fmt.upper() if isinstance(fmt, str) else str(fmt)).replace("D3DFMT_", "")
+    name = FORMAT_ALIASES.get(name, name)
+    for suffix in ("_UNORM", "_SRGB", "_TYPELESS"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return name
+
+
 def tex_bytes(width: int, height: int, fmt: str, mips: int) -> int:
-    """Rough payload size of one texture, mips included."""
-    block = BLOCK_BYTES.get(fmt.upper() if isinstance(fmt, str) else fmt, 0)
+    """Texture payload in bytes, mips included (the VRAM footprint).
+
+    Block formats are counted per 4x4 block (rounded up, as fivefury and the GPU
+    do it); plain formats are counted per pixel.  Getting this wrong is not a
+    rounding issue: an A8R8G8B8 surface pushed through the block formula reads
+    16x smaller than it is, and a BC7 texture whose name misses the table used
+    to fall through to 4 bytes per pixel.  Either mistake flips the direction
+    of the "after" total.
+    """
+    name = _fmt_name(fmt)
+    block = BLOCK_BYTES.get(name)
+    pixel = PIXEL_BYTES.get(name, 4)
     w, h, total = max(1, width), max(1, height), 0
     for _ in range(max(1, mips)):
         if block:
-            total += max(1, w // 4) * max(1, h // 4) * block
+            total += max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * block
         else:
-            total += w * h * 4
+            total += w * h * pixel
         w, h = max(1, w // 2), max(1, h // 2)
     return total
 
@@ -419,7 +478,8 @@ def _apply_one(step: Step, folder: str, texconv: str, work_dir: str) -> None:
         cmd += ["-w", str(step.new_width), "-h", str(step.new_height)]
     cmd += ["-m", str(step.new_mips)]
     if step.reformat:
-        target = {"D3DFMT_DXT1": "BC1_UNORM", "D3DFMT_DXT5": "BC3_UNORM"}.get(step.new_format, "")
+        target = {"D3DFMT_DXT1": "BC1_UNORM", "D3DFMT_DXT5": "BC3_UNORM",
+                  "D3DFMT_ATI2": "BC5_UNORM", "D3DFMT_ATI1": "BC4_UNORM"}.get(step.new_format, "")
         if not target:
             raise ValueError("no texconv mapping for %s" % step.new_format)
         cmd += ["-f", target]
@@ -429,11 +489,17 @@ def _apply_one(step: Step, folder: str, texconv: str, work_dir: str) -> None:
         raise RuntimeError("texconv removed the texture without writing a replacement")
 
 
-def report_header(steps: list[Step], source: str, output: str) -> str:
-    """Three lines: texture memory, file size, and the saving that matters to the user."""
+def report_header(steps: list[Step], source: str, output: str, before_file: int | None = None) -> str:
+    """Three lines: texture memory, file size, and the saving that matters to the user.
+
+    `before_file` must be sampled before the write when source and output are
+    the same path (in-place): by the time the report is built that path holds
+    the new archive, so `getsize(source)` would just repeat the new size.
+    """
     before_mem, after_mem = totals(steps)
     try:
-        before_file = os.path.getsize(source)
+        if before_file is None:
+            before_file = os.path.getsize(source)
         after_file = os.path.getsize(output)
     except OSError:
         before_file = after_file = 0
@@ -490,6 +556,7 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
     if mode not in MODES:
         raise ValueError("unknown mode: %s" % mode)
     ytd_path = os.path.abspath(ytd_path)
+    source_size = os.path.getsize(ytd_path)
     if inplace:
         _refuse_readonly(ytd_path, "--inplace")
     version = ytdmod.rsc7_version(ytd_path)
@@ -526,7 +593,7 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
             xml = None
         pixels = {}
         for entry in entries:
-            if max(entry.width, entry.height) < MIN_SIDE or mode != MODE_AGGRESSIVE:
+            if mode != MODE_AGGRESSIVE:
                 continue
             try:
                 pixels[entry.name] = probe_pixels(os.path.join(folder, entry.file), png_dir, texconv)
@@ -557,7 +624,7 @@ def make_lite(ytd_path: str, out_path: str = "", mode: str = MODE_CAP, cap: int 
         if check and len(check[0].textures) != len(entries):
             raise RuntimeError("texture count changed: %d -> %d" % (len(entries), len(check[0].textures)))
         backup = _publish(final, built)
-        report = report_header(steps, ytd_path, final) + "\n" + plan_text(steps)
+        report = report_header(steps, ytd_path, final, before_file=source_size) + "\n" + plan_text(steps)
         if backup:
             report += "\nprevious file kept as %s" % os.path.basename(backup)
         return final, report
@@ -605,13 +672,10 @@ def fix_mips(ytd_path: str, out_path: str = "", core_dir: str = "", texconv: str
             xml = None
         pending = []
         for entry in entries:
-            if entry.name.lower().startswith("script_rt"):
-                continue
-            need = _mips_for(entry.width, entry.height)
             if only is not None and entry.name not in only:
                 continue
-            if entry.mips and entry.mips < need:
-                pending.append((entry, need))
+            if needs_mips(entry.width, entry.height, entry.mips, entry.name):
+                pending.append((entry, _mips_for(entry.width, entry.height)))
         if not pending:
             return "", "nothing to fix: every texture already has a full mip chain"
 

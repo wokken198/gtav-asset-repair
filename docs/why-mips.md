@@ -8,9 +8,12 @@ A **mip chain** is the pre-computed answer. Each level is half the size of the
 previous one:
 
 ```
-512x256  256x128  128x64  64x32  32x16  16x8  8x4  4x2  2x1  1x1
-  m0       m1       m2      m3     m4     m5    m6   m7   m8   m9
+512x256  256x128  128x64  64x32  32x16  16x8  8x4
+  m0       m1       m2      m3     m4     m5    m6
 ```
+
+The in-game convention stops when the short side reaches 4, so this 512x256 texture
+has 7 levels (not 10).
 
 The hardware picks the level whose texel size is closest to one screen pixel and
 samples that. A file with only level 0 has nothing to pick — it keeps sampling
@@ -60,13 +63,14 @@ camera moves away from it.
 Each level is a quarter of the previous one, so a full chain is about **+33 %**
 over level 0 alone.
 
-| DXT1 512x256 | level 0 only | full chain |
+| DXT1 512x256 | level 0 only | chain to short side 4 |
 | --- | --- | --- |
-| bytes | 64 KB | 87.5 KB |
+| bytes | 64 KB | 85.3 KB |
 
-23 KB, once, in exchange for not shimmering at any distance. Every texture the
-game ships has a full chain; a file with `mipLevels = 1` is a mistake, not an
-optimisation.
+21 KB, once, in exchange for not shimmering at any distance. Most textures the
+game ships carry the chain down to a 4-pixel short side. A single level is reserved
+for badges, dials and similar; a single-level diffuse or livery is the mistake
+(Photoshop's DDS exporter is the usual suspect).
 
 ## Two exceptions worth knowing
 
@@ -80,20 +84,20 @@ optimisation.
 
 ## How to tell a file needs fixing
 
-A full chain satisfies, for any texture:
+The in-game chain (measured on the retail 2015 and 2026 vehicle / ped archives)
+satisfies, for any texture:
 
 ```
-mipLevels == floor(log2(max(width, height))) + 1
+mipLevels == floor(log2(min(width, height))) - 1
 ```
 
-A 512x256 texture should have 10 levels; a 648x324 texture should have 11. A
-count of 1 means the texture came out of a tool that does not write mips —
-Photoshop's DDS exporter is the usual suspect.
+1024x1024 -> 9 levels; 512x256 -> 7; 256x128 -> 6; 4x4 -> 1. The chain stops when
+the short side reaches 4 — not at 1x1.
 
-Small textures are the exception: below 256 px the first few levels are all the
-GPU ever samples, so the flag is only raised where it changes anything. Render
-targets (`script_rt_*`) are exempt from flagging — the engine owns those and
-overwrites their mips while drawing.
+Valid exceptions: 1-level textures are intentional (badges, dials, mugshots,
+tattoos ...) and are not flagged; chains longer than the rule (the vanilla
+`wire_alpha` / `9f_badges` examples) are left alone; render targets (`script_rt_*`)
+are exempt — the engine owns those and overwrites their mips while drawing.
 
 ## What the toolkit does about it
 
@@ -102,7 +106,7 @@ overwrites their mips while drawing.
 | `normals` | always emits a complete chain (`--max-mips` caps it) |
 | `scale` | keeps the input's mip depth and regenerates the levels for the new size |
 | `lite` | rescales textures and rebuilds their chains to match |
-| `mips check` / `mips fix` | reports short chains; `fix` regenerates the missing tail |
+| `mips check` / `mips fix` | reports short chains; `fix` regenerates the missing tail (short side to 4; 1-mip textures stay alone) |
 | `pack` | writes whatever the DDS files contain — fix at the DDS stage |
 | Textures YTD page | lists a dictionary whose textures are missing usable mips in red, with an `N short mip` note |
 

@@ -31,12 +31,14 @@ the bundled engine.
 | **Normal maps (DDS)** | Builds tangent-space normal maps from badge/emblem `.dds` files | `<input folder>\normals\…_n.dds` |
 | **Textures (YTD)** — *Analyze* | Reads archive headers and estimates savings | report panel only |
 | **Textures (YTD)** — *Compress* | Rescales textures inside `.ytd` | `<name>_lite.ytd` next to the source, plus `_lite_report.txt` |
-| **Mip check (YTD/DDS)** — *Check* | Reports textures whose mip chain is too short | report table |
-| **Mip check** — *Fix selected* | Rebuilds the archive with full mip chains | `<name>_fullmips.ytd` (or in place, keeping `.bak`) |
+| **Mip check (YTD)** — *Check* | One row per `.ytd` with its short mip-chain count | report table |
+| **Mip check** — *Fill selected* | Fills every short chain in the selected `.ytd` by the in-game rule | `.ytd` rewritten in place, `.bak` kept |
 | **Ped repair (YMT)** — *Check* | Compares each `.ymt` with its `.ydd` | report panel |
 | **Ped repair** — *Fix selected* | Repairs the `.ymt` of the ticked peds | `.ymt` rewritten, `.bak` kept |
+| **Ped repair** — *details & shoes* | Click a row for the detail card; pick a shoe sound and apply it to that ped | `.ymt` rewritten, `.bak` kept |
 | **Defragment (RPF)** | Gives the space freed by compression back to disk | `.rpf` rewritten, `.bak` kept |
-| **Convert Gen8→9** | Rewrites Legacy assets in the Enhanced layout | mirror tree under the output folder |
+| **RPF diagnosis** | Read-only crash scan of `.rpf` archives (RSC7 headers, streams, oversize entries, deep YED tables and YFT collision octants) | report only |
+| **Convert Gen8→9** | Rewrites Legacy assets in the Enhanced layout (including `.yed` vtables) | mirror tree under the output folder |
 
 ---
 
@@ -60,20 +62,24 @@ Output is written next to each source file, in a `normals` subfolder. Existing n
    - **Option 1 · Snap to tier** (`--mode tier`) — long edge snaps to the nearest tier below.
    - **Option 2 · Ceiling** (`--mode cap`) — anything above the limit is scaled down; smaller textures are left
      alone. This is the safe default.
-   - **Option 3 · Reformat** (`--mode agg`) — ceiling plus format swaps (uncompressed → DXT5, opaque DXT5 → DXT1).
-     Smaller files, but **verify in game**.
+   - **Option 3 · Cap + in-game format rules** (`--mode agg`) — ceiling plus format conversion by the measured
+     in-game rule: opaque → BC1, alpha → BC3, normal → BC5, single-channel grey → BC4. Already-compressed
+     textures are not re-encoded (only opaque BC3 → BC1); `script_rt` and skip-process textures stay
+     untouched. Smaller files, but **verify in game**.
 4. `Analyze` shows what you would save without writing anything. `Compress` writes `<name>_lite.ytd`
    and a short report next to it.
 
-Textures under 1024 px, `script_rt_*` render targets, normal maps and spec maps are never reformatted.
+Only textures above 1024 px are resized; Option 3 can still reformat smaller textures. `script_rt_*`
+render targets and textures marked skip-processing / do-not-optimize are never reformatted.
 
 ### 3.3 Mip check
 
-`Check` lists every texture whose mip chain is shorter than it should be. Short chains shimmer and
-moiré at distance.
+`Check` lists one row per `.ytd` with its texture count and how many chains are short. Select the
+dictionaries you want and press `Fill selected`.
 
-Select the rows you want and press `Fix selected`. The filter menu can tick everything, tick only
-large problems, or skip hair/alpha.
+Mip fill follows the in-game rule: the chain runs until the short side reaches 4 (1024² → 9 levels,
+256×128 → 6, 4×4 → 1). 1-mip badges/dials, `script_rt_*` render targets and chains that are already
+longer than the convention are left alone. Only `.ytd` files are accepted.
 
 ### 3.4 Ped repair
 
@@ -83,6 +89,11 @@ automatically; click a row to untick it. `Fix selected` only touches ticked rows
 
 A repaired ped is re-read before the app reports success, so a broken write is reported instead of
 being kept.
+
+Click any row to open its detail card: ymt/ydd version and size, the list of problems with fix advice,
+and the shoe channel with its rows. The **Shoe** dropdown can leave the value as is, or set default,
+barefoot, slippers, sneakers, high heels or boots; **Apply shoe** writes it to that one ped and keeps a
+`.bak`.
 
 ### 3.5 Defragment (RPF)
 
@@ -106,7 +117,10 @@ not full of holes.
 | `.ydd` | Rebuilt: gen9 drawable layout, legacy structural VFTs kept for Sollumz-style packs |
 | `.yft` | Rebuilt: gen9 fragment runtime tables, gen9 material defaults, octants kept as shipped |
 | `.ymt` / `.yld` | Copied byte for byte (the format is identical in both editions) |
+| `.yed` | Expression dictionary vtables raised from the gen8 pair to the gen9 pair; the data page is untouched |
 | anything else | Listed as skipped, nothing written |
+
+Files the converter accepts: `.ytd`, `.ydd`, `.yft`, `.ymt`, `.yld` and `.yed`.
 
 **Three things to know**
 
@@ -123,6 +137,17 @@ game crashes a few seconds later.
 
 A 13 MB body file takes about 8 seconds; one car (body, `_hi` and paint) around 15.
 
+### 3.7 RPF diagnosis
+
+Add one or more `.rpf` archives and press `Diagnose` for the quick scan, or `Deep scan` to also read the
+YED expression tables and the YFT collision octants. The page reports missing or wrong RSC7 headers,
+broken compression streams, entries that run past the archive, encrypted directories and empty YED
+vtables; a YFT octant map with an empty octant (`YFT-OCTANT-EMPTY`) or an out-of-range index
+(`YFT-OCTANT-BADIDX`) is a WARN that states the possible consequence (a collision query landing in an
+empty octant can read past the item array and crash with 0xC0000005; a latent risk, not a guaranteed
+crash; `octants is None` is legal). Nothing is written; an archive with no findings ends with an `OK`
+line.
+
 ---
 
 ## 4. Command line
@@ -130,17 +155,22 @@ A 13 MB body file takes about 8 seconds; one car (body, `_hi` and paint) around 
 The same engine, for batch work:
 
 ```
-gtav-asset-repair normals <src> [--out DIR] [--strength 4.5] [--blur 1.2]
+gtav-asset-repair normals <src> [--out DIR] [--strength 2.0] [--blur 1.2]
 gtav-asset-repair lite <ytd…> [--mode cap|tier|agg] [--cap 1024] [--inplace]
 gtav-asset-repair mips check <ytd|dds…>
 gtav-asset-repair mips fix   <ytd…> [--out DIR | --inplace]
 gtav-asset-repair ped check <folder|ydd|ymt…> [--json report.json]
 gtav-asset-repair ped fix   <folder…> [--apply]
+gtav-asset-repair ped shoes <folder…> [--fix shoe_heels] [--rows 4:0,4:1] [--apply]
 gtav-asset-repair ytd list  <ytd…> [--legacy]
 gtav-asset-repair scale     <dds…> --out DIR --long-edge 1536
 gtav-asset-repair audit     <ped.ymt.xml> [--json report.json]
 gtav-asset-repair pack      --xml a.ytd.xml --build DIR --out a.ytd
+gtav-asset-repair rpf defrag <rpf…> [--dry-run] [--backup]
+gtav-asset-repair rpf check  <rpf|folder…> [--deep] [--json report.json]
 gtav-asset-repair gen8to9   <src> [dst] [--dry-run] [--json]
+gtav-asset-repair yed check  <file.yed>
+gtav-asset-repair yed fix    <src.yed> <dst.yed>
 ```
 
 Most commands accept `--json` for machine-readable output. `--work DIR` moves every default output
@@ -177,11 +207,13 @@ that any `script_rt_*` texture inside it went through a converter that preserves
 **A ped stays red after "Fix selected".** The repaired `.ymt` did not read back cleanly, so it was
 not kept.
 
-**Mip check flags nearly every texture in a mod.** Many mods ship a single mip level. Flagging is
-correct; whether to fix them is your call.
+**Mip check flags many textures in a mod.** Chains that stop at the wrong level and are several
+levels short of the in-game rule (short side to 4) are flagged. 1-mip badges/dials and `script_rt_*`
+render targets are not. Whether to fill them is your call.
 
-**Compression seems too gentle on some files.** Textures under 1024 px, `script_rt_*`, normal maps
-and specular maps are skipped on purpose; the report says why for each.
+**Compression seems too gentle on some files.** Only textures above 1024 px are resized; `script_rt_*`
+and skip-process textures are never reformatted. Option 3 converts formats only by the in-game rule
+and leaves already-compressed textures alone (except opaque BC3 → BC1). The report says why for each.
 
 ---
 

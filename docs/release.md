@@ -6,7 +6,7 @@ of minutes, so everything that can fail cheaply is checked first.
 ## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q        # expect: Ran 146 tests, OK
+python -m unittest discover -s tests -q        # expect: Ran 171 tests, OK
 node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null
@@ -52,14 +52,19 @@ pyinstaller --noconfirm --clean --onefile --windowed --name gtav-asset-repair `
 Source-version tests passing does not mean the packaged build runs — a missing
 `import` in a page module only fires when that page is opened.
 
-- start it, check the title carries the version
+- start it, check the title is `gtav-asset-repair (Enhanced & Legacy)` and the version shows in the bottom-left
 - switch to English and back: navigation width must not move, both switches
   must stay visible
 - open every page once
 - compress one `.ytd` with a copy on hand and confirm `*.ytd.bak` appears
 - `ped check` on a folder of pairs: rows either green or red, never blank
-- `mips check` on a loose `.dds` and on a `.ytd`: both produce rows
+- `mips check` on a loose `.dds` and on a `.ytd`: both produce rows (CLI; the mip page itself
+  takes `.ytd` only)
 - `gen8to9` on one file: the output carries the gen9 RSC7 version
+- `rpf check --deep` on an archive with YFT physics bounds: `YFT-OCTANT-EMPTY` WARN lines where
+  expected, exit code still 0; `--json -` stays valid JSON on stdout
+- RPF diagnosis page: the subtitle shows all wrapped lines (not clipped); after a scan, switch
+  the UI language and back — the report and the summary follow, without a rescan
 
 ## 4. Publish
 

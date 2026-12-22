@@ -166,8 +166,9 @@ class TestYmtAudit(unittest.TestCase):
 
 class TestNeedsMips(unittest.TestCase):
     def test_short_chain_on_visible_texture_is_flagged(self):
-        self.assertTrue(lite.needs_mips(1536, 1536, 1, "head_diff_000_a"))
-        self.assertTrue(lite.needs_mips(1024, 1024, 10, "hair_000_a"))
+        self.assertTrue(lite.needs_mips(1536, 1536, 2, "head_diff_000_a"))
+        self.assertTrue(lite.needs_mips(1024, 1024, 8, "hair_000_a"))
+        self.assertFalse(lite.needs_mips(1024, 1024, 9, "hair_000_a"))
 
     def test_small_and_render_target_textures_are_left_alone(self):
         self.assertFalse(lite.needs_mips(64, 64, 5, "teef_000_a"))
@@ -175,23 +176,34 @@ class TestNeedsMips(unittest.TestCase):
 
     def test_complete_chain_is_not_flagged(self):
         self.assertFalse(lite.needs_mips(1024, 1024, 11, "x"))
+        self.assertFalse(lite.needs_mips(1024, 1024, 9, "x"))
+
+    def test_one_mip_and_overlong_chains_are_left_alone(self):
+        self.assertFalse(lite.needs_mips(256, 128, 1, "some_badge"))
+        self.assertFalse(lite.needs_mips(128, 128, 8, "wire_alpha"))
+
+    def test_target_is_short_side_to_four(self):
+        for w, h, want in ((1024, 1024, 9), (512, 512, 8), (256, 256, 7),
+                           (256, 128, 6), (128, 64, 5), (64, 64, 5), (4, 4, 1)):
+            self.assertEqual(lite.target_mips(w, h), want)
 
 
 class TestYtd(unittest.TestCase):
     def test_expected_mips(self):
-        cases = [((256, 128), 9), ((256, 256), 9), ((512, 256), 10), ((4, 4), 3), ((648, 324), 10)]
+        cases = [((256, 128), 6), ((256, 256), 7), ((512, 256), 7), ((4, 4), 1), ((648, 324), 7)]
         for (w, h), want in cases:
             self.assertEqual(ytd.Texture("t", w, h, "DXT5", 1).expected_mips, want)
 
     def test_mips_ok(self):
         self.assertTrue(ytd.Texture("t", 256, 128, "DXT5", 9).mips_ok)
-        self.assertFalse(ytd.Texture("t", 256, 128, "DXT5", 8).mips_ok)
-        self.assertFalse(ytd.Texture("t", 256, 128, "DXT5", 1).mips_ok)
+        self.assertTrue(ytd.Texture("t", 256, 128, "DXT5", 8).mips_ok)
+        self.assertTrue(ytd.Texture("t", 256, 128, "DXT5", 1).mips_ok)
+        self.assertFalse(ytd.Texture("t", 256, 128, "DXT5", 3).mips_ok)
 
     def test_find_and_table(self):
         info = ytd.YtdInfo("x/banshee.ytd", [
             ytd.Texture("banshee_badges", 256, 128, "DXT5", 9),
-            ytd.Texture("generic_leather2_n", 256, 256, "ATI2", 7),
+            ytd.Texture("generic_leather2_n", 256, 256, "ATI2", 5),
         ])
         self.assertEqual([t.name for t in info.find("badge")], ["banshee_badges"])
         table = ytd.format_table([info])
@@ -277,4 +289,3 @@ class PedLegacyTest(unittest.TestCase):
         fh.close()
         self.addCleanup(os.unlink, fh.name)
         self.assertFalse(legacy_for(fh.name))
-

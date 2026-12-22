@@ -475,7 +475,7 @@ def cmd_mips_check(args) -> int:
             print("skip:", exc)
             continue
         rows.append((os.path.basename(p), os.path.basename(p), h.width, h.height, h.mips,
-                     max(h.width, h.height).bit_length(), h.label))
+                     lite.target_mips(h.width, h.height), h.label))
 
     if ytd_paths:
         try:
@@ -495,17 +495,18 @@ def cmd_mips_check(args) -> int:
         print("nothing to check")
         return 1
 
-    bad = [r for r in rows if r[4] < r[5]]
+    bad = [r for r in rows if lite.needs_mips(r[2], r[3], r[4], r[1])]
     width = max(len(r[1]) for r in rows) + 2
     payload = [{"source": s, "name": n, "width": w, "height": h, "mips": m,
-                "expected": e, "format": f, "ok": m >= e} for s, n, w, h, m, e, f in rows]
+                "expected": e, "format": f,
+                "ok": not lite.needs_mips(w, h, m, n)} for s, n, w, h, m, e, f in rows]
     if args.json == "-":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if not bad else 2
     for src, name, w, h, m, exp, fmt in rows:
-        if m < exp:
+        if lite.needs_mips(w, h, m, name):
             print(f"BAD  {src:28s} {name:{width}s} {w:5d}x{h:<4d} {m:2d}/{exp:<2d} {fmt}")
-    for r in [x for x in rows if x[4] >= x[5]]:
+    for r in [x for x in rows if not lite.needs_mips(x[2], x[3], x[4], x[1])]:
         if args.all:
             print(f"ok   {r[0]:28s} {r[1]:{width}s} {r[2]:5d}x{r[3]:<4d} {r[4]:2d}/{r[5]:<2d} {r[6]}")
     print(f"checked {len(rows)} texture(s): {len(bad)} incomplete, {len(rows) - len(bad)} ok")

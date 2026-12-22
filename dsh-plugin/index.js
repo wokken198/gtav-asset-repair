@@ -210,7 +210,7 @@ export function apply(ctx) {
 	ctx.tools.register(
 		tool(
 			"gta_mips_check",
-			"Report .ytd / .dds textures whose mip chain is shorter than floor(log2(long edge)) + 1. Short chains shimmer as soon as the camera moves; this returns mips/expected per texture and exits non-zero when anything is incomplete.",
+			"Report .ytd / .dds textures whose mip chain stops short of the in-game rule: the chain runs until the short side reaches 4 (floor(log2(min(width, height))) - 1 levels). 1-mip badges/dials, script_rt_* and longer-than-rule chains are not flagged. Returns mips/expected per texture and exits non-zero when anything is incomplete.",
 			{
 				paths: {
 					type: "array",
@@ -231,7 +231,7 @@ export function apply(ctx) {
 	ctx.tools.register(
 		tool(
 			"gta_ytd_lite",
-			"Shrink the textures inside .ytd files: rescale oversized ones and drop the extra memory, writing the result back to the same folder. Modes: cap (anything longer than the limit is scaled down to it), tier (long edge snaps to 1024/1536/2048), agg (cap plus format swaps: uncompressed to DXT5, opaque DXT5 to DXT1 - test in game). Textures under 1024 px and script_rt_* / normal / spec maps are left alone; with inplace the original becomes .bak.",
+			"Shrink the textures inside .ytd files: rescale oversized ones and drop the extra memory, writing the result back to the same folder. Modes: cap (anything longer than the limit is scaled down to it), tier (long edge snaps to 1024/1536/2048), agg (cap at the limit + in-game format rules: opaque to BC1, alpha to BC3, normal to BC5, grey to BC4; already-compressed stays except opaque BC3 to BC1 - test in game). Only textures over 1024 px are resized; script_rt_* / skip-process textures keep their format; with inplace the original becomes .bak.",
 			{
 				files: {
 					type: "array",
