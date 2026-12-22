@@ -68,3 +68,15 @@ Patch-DLC override order follows `dlclist.xml`, **not** `setup2.xml`'s
 `<order>`: a texture shipped in a later-loading pack wins even when an earlier
 pack declares the same name. When two mods both replace a badge, the one whose
 pack loads last is the one visible in game regardless of filename.
+
+## Texture format selection is about the shader, not the pixels
+
+A neutral-grey image is not necessarily single-channel data. BC4 stores one
+channel and BC5 stores two, so a grey colour map read by a `DiffuseSampler` as
+RGB loses G/B — it renders red, not grey. Option 3 therefore chooses by what the
+texture is used for, not by `R≈G≈B`, by a name substring (an `_n` inside
+`leather_new_001` is not a normal map), or by statistics sampled from a
+thumbnail (a 0.3 % transparent area is averaged away and the alpha is lost).
+Grey opaque maps go to BC1, alpha maps to BC3, true normals without alpha to
+BC5; a normal that carries alpha keeps its format. Alpha is probed at full
+resolution (`<255`). See `docs/ingame-texture-format-rules.md` §5/§7.
