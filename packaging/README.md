@@ -116,7 +116,7 @@ not full of holes.
 | `.ytd` | Rebuilt in the gen9 layout: new page table, gen9 texture descriptors, `script_rt_*` render-target flags preserved |
 | `.ydd` | Rebuilt: gen9 drawable layout, legacy structural VFTs kept for Sollumz-style packs |
 | `.yft` | Rebuilt: gen9 fragment runtime tables, gen9 material defaults, octants kept as shipped |
-| `.ymt` / `.yld` | Copied byte for byte (the format is identical in both editions) |
+| `.ymt` / `.yld` | Copied byte for byte. Both editions ship both files, but the native gen9 payload is not byte-identical to gen8 (`.ymt`: different leading VFT; sampled `.yld`: 509 of 24,576 payload bytes) and is not rebuilt |
 | `.yed` | Expression dictionary vtables raised from the gen8 pair to the gen9 pair; the data page is untouched |
 | anything else | Listed as skipped, nothing written |
 

@@ -102,7 +102,7 @@
 | `.ytd` | 按 gen9 布局重建：新分页表、gen9 贴图描述符、保留 `script_rt_*` 渲染目标标志 |
 | `.ydd` | 重建：gen9 drawable 布局，Sollumz 风格的包保留 legacy 结构 VFT |
 | `.yft` | 重建：gen9 fragment 运行时表、gen9 材质默认值、octants 按原样保留 |
-| `.ymt` / `.yld` | 逐字节复制（两代格式相同） |
+| `.ymt` / `.yld` | 逐字节复制。两代都有这两种文件，但原生 gen9 的 payload 与 gen8 并非逐字节相同（`.ymt`：开头 VFT 不同；样本 `.yld`：24,576 字节里差 509 字节），不重建 |
 | `.yed` | 表达式字典虚表从 gen8 那一对换成 gen9 那一对；数据页不动 |
 | 其他 | 记为跳过，不写文件 |
 

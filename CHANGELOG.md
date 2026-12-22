@@ -39,11 +39,14 @@ Notable changes only. UI polish, internal fixes and development notes are left o
 - **The in-place report printed the new size twice** (`file X -> X (0%)`): the before size was
   sampled after the overwrite. It is now taken before writing.
 - **Mip fill stopped at the first file it could not write and looked frozen.** A dictionary
-  whose texture names are not plain ASCII (e.g. `penumbra.ytd`, `feltzer2.ytd` — `save()`
-  refuses those on purpose, since fivefury's name table would drop the bytes) raised out of the
-  batch; the error was then overwritten by the finish handler. Each selected file is now
-  attempted on its own: a failure is skipped with a visible reason, the rest continues, and the
-  summary refreshes afterwards. Files already at their full chain are no longer re-exported.
+  whose texture-name table holds a non-ASCII byte raised out of the batch. Observed: the raw
+  byte `0xFD` inside the texture names `disque cot\xfd_n`, `cot\xfd_n` and `disque cot\xfd` in
+  `penumbra.ytd`, and `cot\xfd_n` in `feltzer2.ytd`. `save()` refuses such names on purpose:
+  fivefury's name table is ASCII with errors ignored, so the byte would be dropped and the name
+  (and its hash) changed. The error was then overwritten by the finish handler. Each selected
+  file is now attempted on its own: a failure is skipped with a visible reason, the rest
+  continues, and the summary refreshes afterwards. Files already at their full chain are no
+  longer re-exported.
 
 ## [0.8.8] - 2026-12-11
 

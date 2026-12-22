@@ -340,7 +340,10 @@ pip-installed. Details: [dsh-plugin/docs/DETAIL.md](dsh-plugin/docs/DETAIL.md).
 **What it covers**
 
 - ✅ **Vehicle and ped assets.** `.ytd`, `.ydd`, `.yft`, `.ymt`, `.yld` and `.yed` expression dictionaries for car packs and ped models.
-- ✅ **Legacy → Enhanced.** gen8 → gen9 for `.ytd` / `.ydd` / `.yft`, with `.ymt` / `.yld` copied through.
+- ✅ **Legacy → Enhanced.** gen8 → gen9 for `.ytd` / `.ydd` / `.yft`. `.ymt` and `.yld` exist in both
+  generations and are copied through unchanged — but a copied file is not a native-gen9 rebuild:
+  the native gen9 samples differ from gen8 (a different leading VFT in `.ymt`; 509 of 24,576
+  payload bytes in `.yld`).
 - ✅ **Same work on gen8 and gen9 files.** Texture compression, mip chains, `.ymt` ↔ `.ydd` audits and
   `.rpf` defrag — none of these care which generation the file came from.
 
@@ -352,6 +355,8 @@ pip-installed. Details: [dsh-plugin/docs/DETAIL.md](dsh-plugin/docs/DETAIL.md).
 - ❌ **No model editing.** Bad UVs, bad bones and broken shader logic stay bad — if the source mesh is
   wrong, the output is wrong.
 - ❌ **No FiveM escrow.** Those assets are encrypted and nothing here decrypts them.
+- ❌ **No `.ymt` / `.yld` rewrite.** Both files are copied byte for byte; the native gen9 layouts
+  (see above) are not rebuilt.
 
 **Deliberate behaviour, not gaps**
 
@@ -542,7 +547,9 @@ octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是�
 **能做什么**
 
 - ✅ **只处理 Vehicle 与 Ped 资源**，相关 `.ytd`、`.ydd`、`.yft`、`.ymt`、`.yld`、`.yed`（表情字典）。
-- ✅ **Legacy → Enhanced。** `.ytd` / `.ydd` / `.yft` 从 gen8 转 gen9，`.ymt` / `.yld` 原样复制。
+- ✅ **Legacy → Enhanced。** `.ytd` / `.ydd` / `.yft` 从 gen8 转 gen9。`.ymt` 和 `.yld` 两代都有，转换器原样复制
+  ——但复制品不是原生 gen9 重建：原生 gen9 样本与 gen8 不同（`.ymt` 开头 VFT 不同；`.yld` 的 payload
+  24,576 字节里差 509 字节）。
 - ✅ **两代通用的整理工作。** 贴图压缩、MIP 链、`.ymt` ↔ `.ydd` 校验、`.rpf` 碎片整理——
   这四样不分世代，gen8 的文件也能直接用。
 
@@ -553,6 +560,7 @@ octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是�
 - ❌ **没有 gen9 → gen8。** 新布局里有些信息旧引擎表达不了。
 - ❌ **不编辑模型本体。** UV、骨骼、shader 逻辑坏了它不管——源网格是坏的，输出就是坏的。
 - ❌ **读不了 FiveM escrow。** 那是加密的，这里没有解密能力。
+- ❌ **不重建 `.ymt` / `.yld`。** 这两种文件逐字节复制；原生 gen9 的布局（见上）不重写。
 
 **以下是有意为之，不是缺陷**
 
