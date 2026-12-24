@@ -28,8 +28,8 @@
         "zh": "GTA V 贴图工具"
       },
       "description": {
-        "en": "Gen8 to Gen9 asset conversion plus badge normal maps, .ymt variation audit, batch DDS rescale, descriptor-safe .ytd repack, texture listing and mip-chain checks, as DSH tools. GTA V Legacy and Enhanced.",
-        "zh": "gen8 到 gen9 资源转换，外加车标转法线、.ymt 变体审计、批量 DDS 缩放、保留渲染目标描述符的 .ytd 重打包、贴图字典查看与 mip 链检查。支持 GTA V 旧版与增强版。"
+        "en": "Nine tools for GTA V Enhanced & Legacy assets, plus a seven-page desktop window: badge normal maps, YTD compression / mip fill / list, ped YMT repair, RPF defrag (plain or AES / NG-encrypted), RPF diagnosis, and Gen8 to Gen9 conversion.",
+        "zh": "九个工具，覆盖 GTA V 增强版与旧版资产，并附七页桌面窗口：车标法线、YTD 压缩 / 补 mip / 列表、PED YMT 修复、RPF 整理（明文或 AES/NG 加密）、RPF 诊断，以及 Gen8 转 Gen9。"
       },
       "icon": "https://cdn.jsdelivr.net/gh/wokken198/gtav-asset-repair@main/dsh-plugin/icon.svg",
       "author": "wokken198",
@@ -55,6 +55,17 @@
         "sortKeys": {}
       },
       "versions": [
+        {
+          "version": "0.9.0",
+          "publishTimestamp": 1798145399018,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wokken198/gtav-asset-repair.git",
+            "commit": "0f8fc6abadc45fdb03dc047b0b41ddf8eed5298b",
+            "path": "dsh-plugin"
+          },
+          "engines": {}
+        },
         {
           "version": "0.8.10",
           "publishTimestamp": 1797973596559,
