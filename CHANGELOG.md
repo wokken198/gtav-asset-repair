@@ -2,6 +2,49 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.9.0] - 2026-12-25
+
+### Changed
+
+- **RPF diagnosis through encryption**: `rpf check` and the diagnosis page now decrypt AES / NG
+  directory tables via fivefury, apply the same entry checks (including the deep YED / YFT checks)
+  and recurse into plain or encrypted nested child `.rpf` archives. Every archive (mother and each
+  child) gets a `GAP RPF-GAP` report with unused bytes and percent. Deep scan also reports
+  `RES-FLAGS-MISMATCH` when a resource entry with a standalone RSC7 header has header word3/word4
+  different from the RPF TOC sysf/gfxf (ERR_GEN_ZLIB_1 / BREAKPOINT risk). INFO notices are JSON
+  only; the text report and the page show errors, warnings and the gap lines.
+- **Defrag through encryption**: `rpf defrag` (CLI and GUI page) now also compacts AES / NG archives.
+  The archive-level encryption is kept and stored payload bytes are copied verbatim (entry flags and
+  stored forms unchanged). Inside an encrypted archive, encrypted child archives and readable plain
+  children are compacted recursively and kept only when smaller; deflated / entry-encrypted child
+  entries stay untouched (counted as locked). In a plain (OPEN) archive, encrypted child archives
+  cannot be read by the plain writer, so they stay untouched and are counted as locked. The rewrite
+  is read back (encryption, entry flags, stored-byte hashes) before it replaces the target. The
+  encrypted writer pads the file end to 2,048 bytes, so sub-2 KB tail gaps are not reclaimed.
+
+### Fixed
+
+- `rpf ls` printed 0 bytes for stored (uncompressed) entries such as child `.rpf` archives; it now
+  reports their real size.
+- The defrag report printed the shrink percentage with a double minus (`--0.4%`) in the GUI. The
+  percentage now carries its own sign, the Defrag page's status and report follow the UI language,
+  and the report states how many items were left locked (encrypted or unreadable).
+- `rpf replace` on an entry marked encrypted inside a plain (OPEN) archive is refused up front with
+  a clear message instead of being rejected later as an encryption-flag change in the read-back.
+
+### Added
+
+- **Encrypted RPF archives (AES / NG)**: `rpf check` now reads archives with an encrypted
+  directory table through the vendored fivefury backend instead of skipping them, and
+  `rpf ls` / `rpf extract` work for plain and encrypted archives alike. New
+  `rpf replace <archive> <member> <file>` replaces one entry and keeps the archive-level
+  encryption id and the entry's stored form (deflated binary entries stay deflated and
+  encrypted, stored and resource entries stay plain). The result is read back under its
+  final file name and verified before the target is replaced; in-place writes keep a
+  `.bak`. See `docs/rpf-check.md` for the write-back policy and measurements. A 3.15 GB mod
+  `update.rpf` repacked to an OPEN outer table plus 222 NG child archives then entered and played
+  normally in the game without read errors or crashes.
+
 ## [0.8.10] - 2026-12-22
 
 ### Fixed

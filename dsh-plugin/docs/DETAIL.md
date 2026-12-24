@@ -1,8 +1,10 @@
 # GTA V asset tools
 
-Nine tools for GTA V **Enhanced (gen9)** and **Legacy (gen8)** assets, plus a six-page desktop
-window that covers the same ground without a terminal. Everything runs in pure Python — no
-CodeWalker installation, no .NET assembly, no PowerShell.
+Nine tools for GTA V **Enhanced (gen9)** and **Legacy (gen8)** assets, plus a seven-page desktop
+window that covers the same ground without a terminal. The desktop app also handles RPF archives:
+encrypted (AES / NG) defrag, child-archive compaction where readable, and a read-only diagnosis with
+unused-space reporting. Everything runs in pure Python — no CodeWalker installation, no .NET
+assembly, no PowerShell.
 
 This page covers the bundle itself. Command-line behaviour, the Gen8 → Gen9 conversion rules and
 the full flag list live in the [repository README](../../README.md).
@@ -101,7 +103,9 @@ next to every file it rewrites. Files that already pass the audit are left untou
 
 - Window and CLI assume Windows paths; the library itself is portable.
 - There is no Gen9 → Gen8 path: the newer layout carries information the old engine cannot express.
-- Encrypted RPF entries are copied as-is — moving them would break the archive.
+- **No RPF read/write tools in this DSH bundle.** Encrypted archives (AES / NG) are handled by the
+  desktop app's defrag and diagnosis pages and by the CLI (`rpf ls / extract / replace / check /
+  defrag`); the nine DSH tools above do not expose entry replacement.
 - Long jobs run until the child process exits; very large batches are better run from the CLI.
 
 ## Installing from the market index
@@ -119,11 +123,11 @@ published bundle reproducible.
 | page | what it reads | what it writes |
 |---|---|---|
 | Normal maps | `.dds` | `*_n.dds` next to the source |
-| Texture compression | `.ytd` | `<name>_lite.ytd` by default, or in place with a `.bak` |
+| Texture compression | `.ytd` | in place, original kept as `.bak` |
 | Mipmap check & fill | `.ytd` only (one row per dictionary) | in place, original kept as `.bak` |
 | Ped YMT repair | `.ydd` + `.ymt` pairs; per-ped detail card and shoe sound | in place, original kept as `.bak` |
-| Defragment RPF | `.rpf` | in place, original kept as `.bak` |
-| RPF diagnosis | `.rpf` archives | nothing (read-only report) |
+| Defragment RPF | `.rpf` (plain, AES / NG); readable child archives are compacted, locked or encrypted children stay untouched | in place, original kept as `.bak` |
+| RPF diagnosis | `.rpf` archives; decrypts AES / NG tables and walks child archives; per-archive gap report; deep scan adds YED / YFT checks | nothing (read-only report) |
 | Convert Gen8→9 | `.ytd` / `.ydd` / `.yft` / `.ymt` / `.yld` / `.yed` | a mirrored tree under `<folder>-gen9` |
 
 Two behaviours worth knowing before you file a bug:

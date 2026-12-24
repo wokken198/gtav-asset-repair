@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "GTA V 资产工具",
-    "description": "九个工具，覆盖 GTA V 增强版与旧版资产，并附六页桌面窗口：车标法线、YTD 压缩/补 mip/列表、RPF 整理，以及 Gen8 转 Gen9。",
+    "description": "九个工具，覆盖 GTA V 增强版与旧版资产，并附七页桌面窗口：车标法线、YTD 压缩 / 补 mip / 列表、PED YMT 修复、RPF 整理（明文或 AES/NG 加密，递归子档）、RPF 诊断，以及 Gen8 转 Gen9。",
     "detail": "docs/DETAIL.md"
   }
 }

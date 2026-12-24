@@ -258,6 +258,59 @@ def _yed_imports():
     return read_yed, build_rsc7
 
 
+def cmd_rpf_ls(args) -> int:
+    from . import rpf_ng
+    try:
+        items = rpf_ng.list_entries(args.archive)
+    except Exception as exc:  # noqa: BLE001
+        print("err  %s: %s" % (args.archive, exc), file=sys.stderr)
+        return 1
+    if args.json:
+        if _emit_json({"archive": args.archive, "entries": items}, args.json):
+            return 0
+        return 0
+    for it in items:
+        print("%-4s %10d  %s" % ("dir" if it["kind"] == "dir" else "file", it["size"], it["path"]))
+    return 0
+
+
+def cmd_rpf_extract(args) -> int:
+    from . import rpf_ng
+    try:
+        written = rpf_ng.extract(args.archive, args.output)
+    except Exception as exc:  # noqa: BLE001
+        print("err  %s: %s" % (args.archive, exc), file=sys.stderr)
+        return 1
+    print("extracted %d file(s) from %s to %s" % (len(written), args.archive, args.output))
+    return 0
+
+
+def cmd_rpf_replace(args) -> int:
+    from . import rpf_ng
+    try:
+        with open(args.source, "rb") as fh:
+            data = fh.read()
+        info = rpf_ng.replace_entry(args.archive, args.member, data,
+                                    output=args.output or None,
+                                    keep_bak=not args.no_bak)
+    except Exception as exc:  # noqa: BLE001
+        print("err  %s: %s" % (args.archive, exc), file=sys.stderr)
+        return 1
+    print("replaced %s in %s" % (info["member"], info["output"]))
+    print("  archive encryption %s -> %s (%s); entry %s: encrypted %s -> %s, "
+          "stored %d -> %d bytes, logical %d bytes"
+          % (info["archive_encryption"], info["archive_encryption_after"],
+             info["readback_encryption"], info["entry_kind"],
+             info["entry_encrypted_before"], info["entry_encrypted_after"],
+             info["stored_bytes_before"], info["stored_bytes_after"],
+             info["logical_bytes"]))
+    if info["backup"]:
+        print("  backup: %s%s" % (
+            info["backup"],
+            " (already existed, left untouched)" if info["backup_preexisting"] else ""))
+    return 0
+
+
 def cmd_yed_check(args) -> int:
     try:
         read_yed, _ = _yed_imports()
@@ -369,7 +422,7 @@ def cmd_rpf_defrag(args) -> int:
 
 
 def cmd_rpf_check(args) -> int:
-    from . import rpf_audit
+    from . import rpf_audit, rpf_ng
     targets: list[str] = []
     for path in args.paths:
         if os.path.isdir(path):
@@ -383,24 +436,9 @@ def cmd_rpf_check(args) -> int:
         return 2
     payload = []
     worst = 0
-    import mmap
     for path in targets:
         try:
-            size = os.path.getsize(path)
-        except OSError as exc:
-            print("err  %s: %s" % (path, exc), file=sys.stderr)
-            worst = 2
-            continue
-        try:
-            if size == 0:
-                issues = rpf_audit.audit_bytes(b"", label=path, deep=args.deep)
-            else:
-                with open(path, "rb") as fp:
-                    data = mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ)
-                    try:
-                        issues = rpf_audit.audit_bytes(data, label=path, deep=args.deep)
-                    finally:
-                        data.close()
+            issues = rpf_audit.audit_path(path, label=path, deep=args.deep)
         except OSError as exc:
             print("err  %s: %s" % (path, exc), file=sys.stderr)
             worst = 2
@@ -410,18 +448,15 @@ def cmd_rpf_check(args) -> int:
              "detail": issue.detail, "evidence": issue.evidence}
             for issue in issues]})
         for issue in issues:
-            if issue.level == "INFO" and not args.json:
+            if issue.level == "INFO":
+                # INFO is noise in the human report (encrypted/plain-storage notes
+                # on a whole archive); it stays in the JSON payload for scripts.
                 continue
             print(issue.render(), file=sys.stderr if args.json else sys.stdout)
             if issue.level == "ERROR":
                 worst = max(worst, 1)
-        info_count = sum(1 for i in issues if i.level == "INFO")
-        if not any(i.level != "INFO" for i in issues) and not args.json:
-            if info_count:
-                print("ok  %s  (%d info notice(s) hidden; use --json to see them)"
-                      % (path, info_count))
-            else:
-                print("ok  %s" % path)
+        if not any(i.level in ("ERROR", "WARN") for i in issues) and not args.json:
+            print("ok  %s" % path)
     if args.json:
         _emit_json(payload, args.json)
     return worst
@@ -1008,7 +1043,7 @@ def build_parser() -> argparse.ArgumentParser:
     g_.set_defaults(func=cmd_gen8to9)
 
     r_ = sub.add_parser("rpf", parents=[common],
-                        help="compact an .rpf container so freed space reaches disk (no CodeWalker)")
+                        help="audit, list, extract, replace or defrag .rpf archives (plain, AES, NG)")
     rsub = r_.add_subparsers(dest="rpf_cmd", required=True)
     rd = rsub.add_parser("defrag", help="repack archives in place; keeps a .bak under 500 MB")
     rd.add_argument("paths", nargs="+", help=".rpf files or folders")
@@ -1027,6 +1062,21 @@ def build_parser() -> argparse.ArgumentParser:
                     help="parse resource bodies (yed header/VFT) instead of header-only")
     rc.add_argument("--json", nargs="?", const="-", default="", help=json_help)
     rc.set_defaults(func=cmd_rpf_check)
+    rl = rsub.add_parser("ls", help="list entries of a plain or encrypted RPF7 archive (read-only)")
+    rl.add_argument("archive")
+    rl.add_argument("--json", nargs="?", const="-", default="", help=json_help)
+    rl.set_defaults(func=cmd_rpf_ls)
+    rx = rsub.add_parser("extract", help="extract a plain or encrypted RPF7 archive (read-only)")
+    rx.add_argument("archive")
+    rx.add_argument("output")
+    rx.set_defaults(func=cmd_rpf_extract)
+    rp = rsub.add_parser("replace", help="replace one file entry in a plain or encrypted RPF7 archive, keeping its encryption form")
+    rp.add_argument("archive")
+    rp.add_argument("member", help="path of the file entry inside the archive")
+    rp.add_argument("source", help="local file with the new content (resource entries need a standalone RSC7 header)")
+    rp.add_argument("--output", default="", help="write a new archive here instead of replacing the archive in place")
+    rp.add_argument("--no-bak", action="store_true", help="in-place write without keeping <archive>.bak")
+    rp.set_defaults(func=cmd_rpf_replace)
 
     yd = sub.add_parser("yed", parents=[common],
                         help="inspect or patch expression dictionaries (.yed)")

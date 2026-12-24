@@ -40,6 +40,7 @@ Jump to: [Convert Gen8→9](#1-convert-gen89) ·
 | **Ped repair (YMT)** | check `.ymt` against its `.ydd`, correct the drift; select a ped for its details and shoe hash |
 | **Defrag (RPF)** | rewrite an `.rpf` so its payload is contiguous again, reclaiming the space left by replaced files |
 | **RPF diagnosis** | read-only crash scan of `.rpf` archives: wrong/missing RSC7 headers, broken streams, oversize entries, deep YED tables and YFT collision octants (WARN) |
+| **RPF files (AES / NG)** | list, extract or replace one entry in a plain or table-encrypted archive; a replacement keeps the archive encryption and the entry's stored form (CLI) |
 
 ### 1. Convert Gen8→9
 
@@ -109,9 +110,10 @@ Shrink the textures inside a `.ytd`, keeping the source.
 ![the texture page after compressing seven dictionaries](docs/images/app-compress.png)
 
 `Analyze` reads only the RSC7 headers and tells you what you would reclaim before anything is written;
-`Compress` writes `<name>_lite.ytd` beside the source (`--inplace` on the CLI rewrites and keeps a
-`.bak`). Three modes: cap anything over the limit, snap to the nearest 1024/1536/2048 tier, or cap +
-reformat by the in-game rule: opaque → BC1, alpha → BC3, normal → BC5 (a normal with alpha keeps
+`Compress` rewrites the `.ytd` in place and keeps the original as `.bak`. On the CLI, `lite` writes
+`<name>_lite.ytd` beside the source unless you pass `--inplace`. Three modes: cap anything over the
+limit, snap to the nearest 1024/1536/2048 tier, or cap + reformat by the in-game rule: opaque → BC1,
+alpha → BC3, normal → BC5 (a normal with alpha keeps
 its format). Grey colour maps are not single-channel and never go to BC4. Compressed textures are
 not re-encoded (only an opaque BC3 becomes BC1); `script_rt` / skip-process textures keep their
 format, and only textures over 1024 px are resized.
@@ -161,11 +163,22 @@ Compression only frees memory; the archive on disk keeps its old size until it i
 replaced files leave holes behind. This page reads the archive, lays the payload out contiguously,
 rewrites the directory table and gives the space back.
 
-Child archives are rebuilt too, but only when every entry inside them can be read — a child that ships
-encrypted entries is copied into the new container byte for byte, because rewriting a mixed tree
-produces an archive the game no longer recognises (measured: two scaleform children lost 23% and 49%
-of their size while still parsing). The report says how many children were left as-is. `rpf defrag
---dry-run` on the CLI tells you what it would reclaim without writing anything.
+Child archives are handled only when they can be read through the current writer. In a plain (OPEN)
+outer archive the plain writer rebuilds a readable plain child, and only keeps it when the rebuild
+is smaller; unreadable children and NG / AES children are copied untouched and counted as locked.
+In an encrypted (AES / NG) outer archive, AES / NG children are compacted recursively by the
+encrypted writer and readable plain children go through the plain writer. Deflated or
+entry-encrypted child entries stay as they are and are counted as locked. `rpf defrag --dry-run`
+on the CLI tells you what it would reclaim without writing anything.
+
+Encrypted archives (AES / NG directory tables) are defragged through the vendored fivefury backend:
+the archive-level encryption id stays the same, stored payload bytes are copied verbatim (so the
+entry-level encryption flags and stored forms are unchanged), and the result is read back — encryption,
+entry flags, stored-byte hashes — before it replaces the target. An encrypted child is compacted
+recursively only inside an encrypted outer archive; deflated / entry-encrypted child entries are
+left untouched and counted as locked. The encrypted writer rounds the file end up to 2,048 bytes, so
+a tail gap smaller than that (the retail NG archives checked are 0.00%) shows 0.0% reclaimed; a real
+8 KB hole was reclaimed in full (101,441,536 → 101,433,344 bytes, still NG, OpenRAGE verify 0 errors).
 
 ### 7. RPF diagnosis
 
@@ -175,9 +188,15 @@ Read-only scan of `.rpf` archives for the byte patterns a crash leaves behind.
 
 This page reads the archive directory and reports, per entry, what the bytes prove: a resource
 entry without an RSC7 header (the signature of a CodeWalker write), a compression stream that
-does not decompress, an entry whose payload runs past the archive, or an encrypted directory
-(reported, then skipped). With `Deep scan` on, it also reads the YED expression tables and the
-YFT collision octants.
+does not decompress, or an entry whose payload runs past the archive. AES/NG tables are decrypted
+through the vendored fivefury backend and every entry is checked by
+the same rules; nested child `.rpf` archives (plain or encrypted) are walked recursively. Each
+archive — the outer one and every child — also gets a `GAP RPF-GAP` line with the unused space in
+bytes and percent. With `Deep scan` on, it also reads the YED expression tables and the YFT
+collision octants, and compares an `RSC7` header's word3/word4 (sysf/gfxf) with the RPF TOC of
+resource entries that carry a standalone header (`RES-FLAGS-MISMATCH`; a stale TOC value makes the
+engine decompress with the wrong segment sizes: ERR_GEN_ZLIB_1 / crash). INFO notices stay in the
+JSON output only; the text report and the page show errors, warnings and the gap lines.
 
 A YFT physics bound whose octant map has an empty octant, or an item outside the vertex array,
 gets a `YFT-OCTANT-EMPTY` / `YFT-OCTANT-BADIDX` WARN that names the physics children and counts
@@ -186,6 +205,26 @@ the item array and crash (0xC0000005), yet it is trigger-dependent, not a guaran
 `octants is None` (no map) is legal and stays silent. The report and the summary follow the UI
 language and switch in place without a rescan. Archives with nothing wrong print a single `OK`
 line; nothing is written.
+
+### 8. RPF files (AES / NG)
+
+`rpf defrag` handles plain and AES / NG archives (its encryption is kept as it was). `rpf check`
+reads encrypted directory tables through the vendored fivefury backend, and three CLI commands work
+on plain, AES and NG archives alike:
+
+```bash
+gtav-asset-repair rpf ls update.rpf                          # entries; --json PATH|- for the machine form
+gtav-asset-repair rpf extract update.rpf out/                # resources become standalone RSC7 files
+gtav-asset-repair rpf replace update.rpf common/data/action/branches.meta edited.xml
+```
+
+`rpf replace` writes in place and leaves `update.rpf.bak` (`--output` writes a new archive, `--no-bak`
+skips the backup). Binary entries take the file's logical content; resource entries take a standalone
+RSC7 container. The archive-level encryption (OPEN / AES / NG) is never changed, and the replaced entry
+keeps its compression form and encrypted flag. The new archive is written under its final file name,
+read back and compared byte for byte, and only then replaces the target. NG/AES table keys depend on
+the file name: a `.bak` has to be renamed back before it can be opened, and a file meant to stand in
+for `update.rpf` must keep that name. Policy and measurements: [docs/rpf-check.md](docs/rpf-check.md).
 
 ## Install
 
@@ -214,10 +253,10 @@ Python 3.11+, `numpy`, `Pillow`. One optional extra:
 1. `Add folder` — point it at a folder of `.ytd` (or `.dds` for normal maps).
 2. Pick the long-edge limit (`1024` is the usual sweet spot for vehicles).
 3. `Analyze` → see VRAM and file savings before anything is written.
-4. `Compress` → each dictionary is written as `<name>_lite.ytd` beside the source. Add `--inplace` on the
-   CLI to rewrite in place and keep a `.bak`.
-5. Launch the game and check the result. Anything that looks wrong: delete the `_lite.ytd` (the source
-   was never touched) — or, if you used `--inplace`, mip repair or ped repair, rename the `.bak` back.
+4. `Compress` → each dictionary is rewritten in place and the original is kept as `.bak`. The CLI
+   `lite` command writes `<name>_lite.ytd` beside the source unless `--inplace` is passed.
+5. Launch the game and check the result. Anything that looks wrong: rename the `.bak` back (for a CLI
+   `_lite.ytd`, just delete it — the source was never touched).
 
 The footer link and the note in the corner are there because step 5 is not optional for aggressive runs.
 
@@ -240,6 +279,9 @@ everywhere:
 | `gtav-asset-repair ped check\|fix` | audit or repair `.ymt` ↔ `.ydd` pairs, keeping a `.bak` |
 | `gtav-asset-repair rpf defrag` | rebuild an `.rpf` contiguously; `--dry-run` reports what it would reclaim |
 | `gtav-asset-repair rpf check` | read-only crash scan of `.rpf` archives (`--deep` reads the YED tables and YFT collision octants) |
+| `gtav-asset-repair rpf ls` | list entries of a plain or AES/NG-encrypted archive (`--json PATH\|-`) |
+| `gtav-asset-repair rpf extract` | extract a plain or AES/NG-encrypted archive; resources are written as standalone RSC7 files |
+| `gtav-asset-repair rpf replace` | replace one entry, keeping the archive encryption and the entry's stored form; keeps `<archive>.bak` |
 | `gtav-asset-repair ped shoes` | audit or set the shoe (footstep) hash in ped `.ymt` files |
 | `gtav-asset-repair gen8to9` | upgrade a Legacy folder to Enhanced: `.ytd` re-headered, `.ydd` and `.yft` rebuilt for gen9, `.ymt`/`.yld` copied, `.yed` vtables raised |
 | `gtav-asset-repair yed check\|fix` | print a `.yed`'s version/VFTs, or raise its gen8 vtables to the gen9 pair |
@@ -312,7 +354,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v     # 176 tests
+python -m unittest discover -s tests -v     # 204 tests
 powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1   # exe + portable zip
 ```
 
@@ -361,12 +403,14 @@ pip-installed. Details: [dsh-plugin/docs/DETAIL.md](dsh-plugin/docs/DETAIL.md).
 
 **Deliberate behaviour, not gaps**
 
-- **Two write styles.** Texture compression writes `<name>_lite.ytd` beside the source; mip repair and
-  ped repair rewrite the original and keep a `<name>.bak`. Nothing is modified without a backup.
-- **Encrypted child `.rpf`s are preserved.** Each child `.rpf` is tested on its own: if every entry inside
-  it can be read, it gets rebuilt and only kept when it actually shrinks; if it is encrypted or holds
-  unreadable entries, its bytes are copied into the new container untouched. The outer `.rpf` is always
-  re-laid out, and the defrag report states how many children were left as-is.
+- **Write styles.** The GUI's texture compression, mip repair, ped repair and RPF defrag rewrite the
+  original and keep a `.bak`; the CLI `lite` command writes `<name>_lite.ytd` unless `--inplace` is given.
+- **Encrypted children and locked entries.** Children are only rewritten when they can be read: a
+  readable plain child is rebuilt and kept only when smaller. AES / NG children are compacted
+  recursively only inside an encrypted outer archive; inside a plain (OPEN) archive they stay
+  untouched and are counted as locked. Unreadable plain subtrees and deflated or entry-encrypted
+  child entries are locked as well. The outer `.rpf` is always re-laid out; the report states what
+  was kept.
 
 ## Reporting bugs
 
@@ -413,6 +457,7 @@ CodeWalker、不依赖任何外部转换工具。
 | **Ped 修复（YMT）** | 核对 `.ymt` 与 `.ydd`，修掉参数漂移；点选看详情、写鞋声 |
 | **Defrag（RPF）** | 重排 `.rpf`，把替换文件留下的空洞还回来 |
 | **RPF 诊断** | 只读扫描 `.rpf`：缺/错 RSC7 头、坏压缩流、越界条目，深度查 YED 表与 YFT 碰撞八分位（WARN） |
+| **RPF 读写（AES / NG）** | 列出 / 解包 / 替换明文或加密目录表的归档条目；写回保持档案加密与条目形态（CLI） |
 
 ### 1. Gen8→Gen9 转换
 
@@ -457,8 +502,9 @@ gen9 地址的文件原样复制。一本 4 个表达式的字典不到一秒就
 
 ### 3. 纹理压缩（YTD）
 
-`分析` 只读 RSC7 头，先告诉你大概能省多少；`压缩` 把结果另存为 `<name>_lite.ytd`（命令行加
-`--inplace` 则原地重写并留 `.bak`）。三种模式：超限就缩、就近档位、或按游戏规律「封顶 + 转格式」：
+`分析` 只读 RSC7 头，先告诉你大概能省多少；`压缩` 原地重写 `.ytd` 并保留原文件为 `.bak`。
+命令行 `lite` 默认另存 `<name>_lite.ytd`，加 `--inplace` 才原地重写并留 `.bak`。
+三种模式：超限就缩、就近档位、或按游戏规律「封顶 + 转格式」：
 不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4。
 已压缩的不重压（仅不透明 BC3 → BC1）；`script_rt` 与标为跳过处理的贴图保持原样；1024 以下不缩放（方式 3 仍可转格式）。
 
@@ -484,9 +530,15 @@ Blender 里改了组件却忘了变化文件——GTAV 就会出现部件错位�
 ### 6. Defrag（RPF）
 
 压缩只释放内存；硬盘上的归档在被整理之前大小不变，因为替换掉的文件留下了空洞。这一页把内容
-重新连续排列、重写目录表，把空间还回来。子归档只有在内部每条都能读出时才重建；带加密条目的子树
-按原字节搬进新容器——重写混合树会产出 GTAV 认不出的归档（实测两个 scaleform 子包分别掉了 23% 和 49%
-的体积，却仍能解析）。报告会说明有几个子包保持原样。
+重新连续排列、重写目录表，把空间还回来。子归档只有能读出时才会重写：明文外层（OPEN）里的明文
+子档走明文写入器，重建后更小才替换；读不全的子档与 NG/AES 子档原样保留，计入 locked。
+
+加密档案（AES / NG 目录表）也支持 defrag：走 vendored fivefury，档案级 encryption 保持不变，存储
+载荷原样拷贝（条目级加密标志与存储形态不变），结果经读回校验（加密、条目标志、存储字节哈希）后
+才替换目标。加密外层（AES/NG）里，AES/NG 加密子档递归整理，可读的明文子档走明文写入器（仅在
+更小时替换）；deflate 或条目级加密的子档条目保持原样并计入 locked。
+加密写入器把文件末尾补齐到 2,048 字节，因此小于该值的尾部空隙（实测官方 NG 包都是 0.00%）回收
+为 0.0%；真实 8 KB 的洞会被完整回收（101,441,536 → 101,433,344 B，仍 NG，OpenRAGE verify 0 errors）。
 
 ### 7. RPF 诊断
 
@@ -495,14 +547,35 @@ Blender 里改了组件却忘了变化文件——GTAV 就会出现部件错位�
 ![RPF 诊断页：一次深扫后报出四条 YFT-OCTANT-EMPTY WARN](docs/images/app-rpfdiag.png)
 
 这页读取归档目录，逐条报告从字节里能证明的问题：资源条目缺 RSC7 头（CodeWalker 写入的签名）、
-压缩流解不开、条目载荷越过归档末尾、加密目录（报告后跳过）。勾上「深度扫描」后，还会读 YED
-表达式表与 YFT 碰撞八分位。
+压缩流解不开、条目载荷越过归档末尾、加密目录表。AES/NG 加密表经 vendored fivefury 解密后照常
+逐条检查，嵌套子 `.rpf`（明文或加密）递归穿透；每个档案（母档与每个子档）另给一行 `GAP RPF-GAP`
+空隙报告（字节与占比）。勾上「深度扫描」后，还会读 YED 表达式表与 YFT 碰撞八分位，并对带独立
+RSC7 头的 resource 条目比较头的 word3/word4（sysf/gfxf）与 RPF TOC：不一致报
+`RES-FLAGS-MISMATCH`（引擎按 TOC 段大小解压，旧值会 ERR_GEN_ZLIB_1 / 崩溃）。INFO 提示只留在
+JSON 里，文本报告与页面只显示错误、警告与空隙行。
 
 YFT 物理 bound 的 octant 表有空项、或条目索引越过顶点数组时，报 `YFT-OCTANT-EMPTY` /
 `YFT-OCTANT-BADIDX` 的 WARN，写明受影响的 physics child、计数与可能的后果（碰撞查询落入空
 octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是必崩）。`octants is None`（无表）
 合法、不报。报告与摘要跟随界面语言，切换即时重绘、不用重扫。没有问题的包只打一行 `OK`，
 全程只读。
+
+### 8. RPF 文件读写（AES / NG）
+
+`rpf defrag` 支持明文与 AES / NG 加密档案（保持原加密）。`rpf check` 能识别加密目录表并经
+fivefury 读取。CLI 还有三个命令对明文、AES、NG 归档通用：
+
+```bash
+gtav-asset-repair rpf ls update.rpf                          # 条目列表；--json PATH|- 机器可读
+gtav-asset-repair rpf extract update.rpf out/                # resource 导出为 standalone RSC7 文件
+gtav-asset-repair rpf replace update.rpf common/data/action/branches.meta edited.xml
+```
+
+`rpf replace` 原地写回并保留 `update.rpf.bak`（`--output` 另存新档、`--no-bak` 不留备份）；binary
+条目传逻辑内容，resource 条目传带 RSC7 头的 standalone 容器。档案级 encryption（OPEN / AES / NG）
+不变，替换的条目保持原压缩形态和加密标志。新档案以最终文件名写出、读回逐字节校验通过后才替换
+目标。NG/AES 表密钥依赖文件名：`.bak` 要先改回原名才能打开；要顶替 `update.rpf` 的文件名必须
+仍是 `update.rpf`。策略与实测见 [docs/rpf-check.md](docs/rpf-check.md)。
 
 ## 安装
 
@@ -521,15 +594,16 @@ octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是�
 1. `添加文件夹`，选一个 `.ytd` 目录（法线页选 `.dds`）。
 2. 选长边上限（Vehicle 一般 1024）。
 3. `分析`：先看显存和体积能省多少。
-4. `压缩`：结果另存为 `<name>_lite.ytd`，源文件不动。
-5. 进 GTAV 看效果。不对就删掉 `_lite.ytd`（源文件没被碰过）；只有用了 `--inplace`、MIP 修复或
-   Ped 修复时才需要把 `.bak` 改回来。
+4. `压缩`：原地重写 `.ytd`，原文件保留为 `.bak`（命令行 `lite` 默认另存 `<name>_lite.ytd`，加
+   `--inplace` 才原地重写）。
+5. 进 GTAV 看效果。不对就把 `.bak` 改回来（命令行另存的 `_lite.ytd` 直接删掉，源文件没被碰过）。
 
 ## 命令行
 
 十个子命令（`normals`、`audit`、`scale`、`pack`、`ytd list`、`mips`、`lite`、`ped`、`rpf`、
 `gen8to9`）覆盖上面全部能力。其中六个支持 `--json`（`audit`、`ytd list`、`lite`、`mips check`、
-`ped check`、`gen8to9`），适合脚本批量跑。
+`ped check`、`gen8to9`），适合脚本批量跑。`rpf` 子命令另含 `ls`、`extract`、`replace`
+（明文 / AES / NG 通用；`rpf ls --json` 同样可用）。
 完整参数表见[英文的 CLI 一节](#cli)。
 
 ## 安全规则
@@ -565,11 +639,12 @@ octant 可能越界读取并崩溃 0xC0000005；取决于查询落点，不是�
 
 **以下是有意为之，不是缺陷**
 
-- **两种写盘方式。** 贴图压缩另存 `<name>_lite.ytd`；MIP 修复与 Ped 修复直接重写原文件并留
-  `<name>.bak`。任何修改都带备份。
-- **加密的子 `.rpf` 原样保留。** 每个子 `.rpf` 单独判断：内部每条都能读出来才重建，且只在
-  确实变小时才替换；加密或含不可读条目的子树按原字节搬进新容器。最外层总会重新排布，
-  整理报告会说明有几个子包保持原样。
+- **写盘方式。** GUI 的贴图压缩、MIP 修复、Ped 修复与 RPF 整理都是原地重写并保留 `.bak`；命令行
+  `lite` 默认另存 `<name>_lite.ytd`，加 `--inplace` 才原地写。
+- **加密子档与锁定条目。** 子档只在能读出时才重写：可读的明文子档重建后更小才替换。AES/NG
+  加密子档只在加密外层里递归整理；明文（OPEN）外层的加密子档原样保留、计入 locked。读不全的
+  明文子树、deflate 或条目级加密的子档条目同样锁定。最外层总会重新排布，整理报告会写明保留了
+  什么。
 
 ## 报告问题
 

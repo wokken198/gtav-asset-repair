@@ -3,4 +3,4 @@
 
 """Small helpers for GTA V texture/asset work."""
 
-__version__ = "0.8.10"
+__version__ = "0.9.0"

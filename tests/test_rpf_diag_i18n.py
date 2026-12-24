@@ -64,6 +64,18 @@ class RpfDiagReportLanguageTest(unittest.TestCase):
         self.assertEqual(page.summary.text, "")
         self.assertFalse(hasattr(page, "_last_rows"))
 
+    def test_gap_rows_show_and_info_rows_are_skipped(self):
+        page = self._page("en")
+        gap = rpf_audit.Issue("GAP", "RPF-GAP", "dlc.rpf",
+                              "gaps 1 of 2 bytes (50.00%)")
+        info = rpf_audit.Issue("INFO", "RPF-ENCRYPTED", "dlc.rpf",
+                               "directory table is NG-encrypted")
+        rows, _errs, _warns, _notes = gui_pages.RpfDiagPage._rows_for(
+            page, [{"name": "dlc.rpf", "count": 1, "issues": [gap, info]}])
+        self.assertIn("dim", [tag for tag, _line in rows])
+        self.assertTrue(any("RPF-GAP" in line for _tag, line in rows))
+        self.assertFalse(any("RPF-ENCRYPTED" in line for _tag, line in rows))
+
     def test_new_report_strings_exist_in_both_languages(self):
         for lang in ("en", "zh"):
             for key in ("rpfdiag.summary", "rpfdiag.entries", "rpfdiag.ok"):

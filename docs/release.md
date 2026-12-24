@@ -6,16 +6,15 @@ of minutes, so everything that can fail cheaply is checked first.
 ## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q        # expect: Ran 176 tests, OK
+python -m unittest discover -s tests -q        # expect: Ran 204 tests, OK
 node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null
 python -m json.tool dsh-plugin/locale/zh.json > /dev/null
 ```
 
-- Three places must carry the same version: `gui.py::VERSION`,
-  `pyproject.toml` and `dsh-plugin/package.json`. (`__init__.__version__` is not
-  read by the release; keep it in step anyway so nothing reports two versions.)
+- Four places must carry the same version: `gui.py::VERSION`, `__init__.__version__`,
+  `pyproject.toml` and `dsh-plugin/package.json` (tests/test_gui.py checks all four).
 - `CHANGELOG.md` has a section for that version and no longer calls it
   `[Unreleased]`.
 - `dsh-plugin/vendor/gtav_asset_repair/*.py` is byte-identical to

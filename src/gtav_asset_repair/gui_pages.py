@@ -1740,6 +1740,9 @@ class RpfPage(_Page):
     def __init__(self, app, parent):
         super().__init__(app, parent)
         self.owner = self
+        self._last_report = None
+        self._last_kept = ""
+        self._last_counts = None
 
         # The defrag runs on the pure-Python RPF7 writer; there is no external
         # build to detect and no folder to pick.
@@ -1842,6 +1845,16 @@ class RpfPage(_Page):
         self.stop_btn.configure(text=t("cancel"))
         self.add_btn.configure(text=t("rpf.add"))
         self.add_dir_btn.configure(text=t("rpf.add_dir"))
+        if not getattr(self, "_running", False):
+            counts = getattr(self, "_last_counts", None)
+            if counts is not None:
+                self.summary.configure(text=t("rpf.done", done=counts[0], total=counts[1]))
+            report = getattr(self, "_last_report", None)
+            if report is not None:
+                # Rebuild the finished report in the new language; the page is
+                # not recreated, so the file list and selection stay as they are.
+                self.write("")
+                self._write_report(report, getattr(self, "_last_kept", ""))
 
     def repack(self):
         paths = list(self.files)
@@ -1853,9 +1866,12 @@ class RpfPage(_Page):
         self._running = True
         self._stop = False
         self._cancel = threading.Event()
+        self._last_report = None
+        self._last_kept = ""
+        self._last_counts = None
         self.write("")
         self.summary.configure(text="")
-        self.state.configure(text="starting...")
+        self.state.configure(text=self.app.t("rpf.starting"))
         self._set_busy(True)
         threading.Thread(target=self._work, args=(paths, ""), daemon=True).start()
 
@@ -1863,7 +1879,7 @@ class RpfPage(_Page):
         if getattr(self, "_running", False):
             self._stop = True
             self._cancel.set()
-            self.state.configure(text="stopping: killing the worker process...")
+            self.state.configure(text=self.app.t("rpf.stopping"))
             self._post(self.app.t("report.stopped"), "warn")
 
     def _post(self, text, tag=None):
@@ -1874,27 +1890,30 @@ class RpfPage(_Page):
         if not isinstance(report, rpf.Report):
             self._post("ok   " + str(report), "ok")
             return
+        t = self.app.t
         self._post(report.leaf, "title")
-        counts = "%d entr%s" % (report.entries, "y" if report.entries == 1 else "ies")
+        parts = [t("rpf.re.entries", n=report.entries)]
         if report.children:
-            counts += ", %d nested archive%s" % (report.children,
-                                                 "" if report.children == 1 else "s")
+            parts.append(t("rpf.re.children", n=report.children))
         if report.recursive:
-            counts += ", recursed"
-        self._post("    " + counts, "dim")
+            parts.append(t("rpf.re.recursive"))
+        self._post("    " + ", ".join(parts), "dim")
+        if getattr(report, "locked", 0):
+            self._post(t("rpf.locked", n=report.locked), "warn")
         if kept:
-            self._post("    backup    " + kept, "bak")
+            self._post(t("rpf.re.backup", path=kept), "bak")
         before = format(report.before, ",")
         after = format(report.after, ",")
         if report.saved:
-            self._post("    %s -> %s bytes    -%.1f%%    %d ms"
-                       % (before, after, report.pct, report.ms), "ok")
+            # report.pct is already negative when the archive got smaller; the
+            # old "-%.1f%%" printed a double minus ("--0.4%") on every shrink.
+            self._post(t("rpf.re.saved", before=before, after=after,
+                         pct=report.pct, ms=report.ms), "ok")
         else:
-            self._post("    %s bytes    nothing to reclaim    %d ms"
-                       % (before, report.ms), "dim")
+            self._post(t("rpf.re.nothing", before=before, ms=report.ms), "dim")
 
     def _tick(self, index, total, name):
-        self.state.configure(text="working  %d/%d  %s" % (index, total, name))
+        self.state.configure(text=self.app.t("rpf.working", i=index, n=total, name=name))
         self.bar.place_configure(relwidth=min(1.0, (index - 1) / float(max(1, total))))
 
     def _work(self, paths, core):
@@ -1903,27 +1922,30 @@ class RpfPage(_Page):
         for index, path in enumerate(paths, 1):
             name = os.path.basename(path)
             if self._stop:
-                self._post("stop  stopped before %s" % name)
+                self._post(self.app.t("rpf.stopped_before", name=name))
                 break
             self.app.after(0, lambda i=index, t=total, n=name: self._tick(i, t, n))
             kept = rpf.backup(path)
             if not kept:
                 if os.path.getsize(path) > rpf.BACKUP_LIMIT:
-                    self._post("    no backup: larger than 500 MB, copy it yourself first", "warn")
+                    self._post(self.app.t("rpf.no_bak_size"), "warn")
                 elif not settings.keep_bak():
-                    self._post("    no backup: 'Keep .bak files' is switched off", "warn")
+                    self._post(self.app.t("rpf.no_bak_off"), "warn")
 
             try:
                 msg = rpf.defrag(path, recursive=True)
             except Exception as exc:                          # noqa: BLE001
                 self._post(name, "title")
-                self._post("    failed: %s" % str(exc)[:300], "err")
+                self._post(self.app.t("rpf.failed", err=str(exc)[:300]), "err")
                 continue
             done += 1
+            self._last_report = msg
+            self._last_kept = kept
             self._write_report(msg, kept)
         self._running = False
-        self.app.after(0, lambda: self.summary.configure(
-            text="%d/%d archive(s) compacted" % (done, total)))
+        self._last_counts = (done, total)
+        self.app.after(0, lambda d=done, n=total: self.summary.configure(
+            text=self.app.t("rpf.done", done=d, total=n)))
         self.app.after(0, lambda: self.bar.place_configure(relwidth=1.0))
         self.app.after(0, lambda: self.state.configure(text=""))
         self.app.after(0, lambda: self._set_busy(False))
@@ -1982,15 +2004,6 @@ class RpfDiagPage(_Page):
             font=_font(9), bd=0, highlightthickness=0, anchor="w")
         self.deep_cb.pack(side="left", padx=(12, 0))
         app.style_widget(self.deep_cb, "card", "dim")
-        self.show_info = tk.BooleanVar(value=False)
-        self.info_cb = tk.Checkbutton(
-            buttons, text=app.t("rpfdiag.show_info"), variable=self.show_info,
-            command=self._rerender,
-            bg=app.c("card"), fg=app.c("dim"), activebackground=app.c("card"),
-            activeforeground=app.c("fg"), selectcolor=app.c("inset"),
-            font=_font(9), bd=0, highlightthickness=0, anchor="w")
-        self.info_cb.pack(side="left", padx=(12, 0))
-        app.style_widget(self.info_cb, "card", "dim")
 
         self.summary = tk.Label(action, text="", bg=app.c("card"), fg=app.c("dim"),
                                 font=_font(9), anchor="e", justify="right")
@@ -2055,7 +2068,6 @@ class RpfDiagPage(_Page):
         t = self.app.t
         self.go_btn.configure(text=t("rpfdiag.start"))
         self.deep_cb.configure(text=t("rpfdiag.deep"))
-        self.info_cb.configure(text=t("rpfdiag.show_info"))
         self.add_btn.configure(text=t("rpf.add"))
         self.add_dir_btn.configure(text=t("rpf.add_dir"))
         self._refresh_report()
@@ -2078,21 +2090,16 @@ class RpfDiagPage(_Page):
             for path in paths:
                 name = os.path.basename(path)
                 try:
-                    with open(path, "rb") as stream:
-                        data = stream.read()
+                    issues = rpf_audit.audit_path(path, label=name, deep=deep)
                 except OSError as exc:
                     results.append({"name": name, "open_error": str(exc)})
                     continue
-                count = 0
-                try:
-                    _enc, entries = rpf7.parse(data)
-                    count = sum(1 for _p, e in rpf7.walk(entries) if e["kind"] != "dir")
-                except Exception:  # noqa: BLE001 - audit reports the reason below
-                    pass
-                try:
-                    issues = rpf_audit.audit_bytes(data, name, deep)
                 except Exception as exc:  # noqa: BLE001 - defensive only
                     issues = [rpf_audit.Issue("ERROR", "RPF-UNREADABLE", name, str(exc))]
+                try:
+                    count = rpf_audit.archive_file_count(path)
+                except Exception:  # noqa: BLE001 - the report above carries the reason
+                    count = 0
                 results.append({"name": name, "count": count, "issues": issues})
             self.frame.after(0, lambda: self._show(results))
 
@@ -2113,6 +2120,8 @@ class RpfDiagPage(_Page):
                                              count=item["count"])))
             pkg_errors = pkg_warns = 0
             for issue in item["issues"]:
+                if issue.level == "INFO":
+                    continue
                 detail = issue.detail or ""
                 if lang == "zh" and issue.detail_zh:
                     detail = issue.detail_zh
@@ -2126,7 +2135,7 @@ class RpfDiagPage(_Page):
                     tag = "warn"
                 else:
                     notes += 1
-                    tag = "info"
+                    tag = "dim"
                 line = "  %-5s %s" % (issue.level, issue.rule)
                 where = issue.path if issue.path and issue.path != name else ""
                 if where:
@@ -2162,18 +2171,10 @@ class RpfDiagPage(_Page):
         self._render()
 
     def _render(self):
-        rows = getattr(self, "_last_rows", [])
-        show_info = bool(self.show_info.get())
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
-        hidden = 0
-        for tag, line in rows:
-            if tag == "info" and not show_info:
-                hidden += 1
-                continue
+        for tag, line in getattr(self, "_last_rows", []):
             self.text.insert("end", line + "\n", tag)
-        if hidden:
-            self.text.insert("end", "  " + self.app.t("rpfdiag.hidden").format(n=hidden) + "\n", "dim")
         self.text.configure(state="disabled")
 
 

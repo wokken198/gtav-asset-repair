@@ -162,5 +162,111 @@ class _RawBound:
         self.vertex_count = vertex_count
 
 
+class AuditPathTests(unittest.TestCase):
+    """Encrypted archives are decrypted for diagnosis; gaps are reported per archive."""
+
+    def setUp(self):
+        import os
+        import shutil
+        import uuid
+
+        base = os.path.join(os.path.dirname(__file__), "_tmp")
+        os.makedirs(base, exist_ok=True)
+        self.base = os.path.join(base, "rpf_audit_" + uuid.uuid4().hex[:8])
+        os.makedirs(self.base)
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def _archive(self, name, files, encryption=None):
+        from gtav_asset_repair import rpf_ng  # noqa: F401 - adds the vendored fivefury path
+        from fivefury.crypto import ensure_game_crypto
+        from fivefury.rpf import RpfArchive, RpfEncryption
+
+        kw = {"crypto": ensure_game_crypto()}
+        if encryption is not None:
+            kw["encryption"] = encryption
+        a = RpfArchive.empty(name, **kw)
+        for path, data in files.items():
+            a.file(path, data)
+        return a.to_bytes()
+
+    def _ng(self, name, files):
+        from gtav_asset_repair import rpf_ng  # noqa: F401 - adds the vendored fivefury path
+        from fivefury.rpf import RpfEncryption
+        return self._archive(name, files, RpfEncryption.NG)
+
+    def _open(self, name, files):
+        return self._archive(name, files)
+
+    def _write(self, name, data):
+        import os
+        path = os.path.join(self.base, name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return path
+
+    def test_ng_archive_is_decrypted_and_audited(self):
+        data = self._ng("ng.rpf", {"bad.yed": RSC7 + b"garbage"})
+        path = self._write("ng.rpf", data)
+        issues = rpf_audit.audit_path(path, deep=True)
+        rules = [i.rule for i in issues]
+        self.assertIn("YED-BROKEN", rules)
+        self.assertIn("RPF-ENCRYPTED", rules)
+        gaps = [i for i in issues if i.rule == "RPF-GAP"]
+        self.assertEqual(len(gaps), 1)
+        self.assertTrue(gaps[0].detail.startswith("gaps "), gaps[0].detail)
+        self.assertEqual(rpf_audit.archive_file_count(path), 1)
+
+    def test_nested_ng_child_is_pierced_from_ng_and_from_open_parent(self):
+        child = self._ng("child.rpf", {"bad.yed": RSC7 + b"garbage"})
+        ng_parent = self._ng("ngparent.rpf", {"sub/child.rpf": child})
+        open_parent = self._open("openparent.rpf", {"sub/child.rpf": child})
+        for fname, data in (("ngparent.rpf", ng_parent),
+                            ("openparent.rpf", open_parent)):
+            path = self._write(fname, data)
+            issues = rpf_audit.audit_path(path, deep=True)
+            rules = [i.rule for i in issues]
+            self.assertIn("YED-BROKEN", rules, fname)
+            self.assertIn("RPF-ENCRYPTED", rules, fname)
+            gaps = [i for i in issues if i.rule == "RPF-GAP"]
+            self.assertEqual(len(gaps), 2, (fname, [g.path for g in gaps]))
+            self.assertIn("sub/child.rpf", [g.path for g in gaps], fname)
+            self.assertEqual(rpf_audit.archive_file_count(path), 1)
+
+    def test_deep_detects_toc_flags_mismatch_on_standalone_yft(self):
+        import struct as _struct
+        from gtav_asset_repair import rpf7
+
+        data = bytearray(self._open("flags.rpf", {"car.yft": RSC7}))
+        _enc, entries = rpf7.parse(bytes(data))
+        idx = next(i for i, e in enumerate(entries) if e.get("name") == "car.yft")
+        at = 16 + idx * 16
+        old = _struct.unpack_from("<I", data, at + 8)[0]
+        _struct.pack_into("<I", data, at + 8, old ^ 0x100)
+        path = self._write("flags.rpf", bytes(data))
+        hits = [i for i in rpf_audit.audit_path(path, deep=True)
+                if i.rule == "RES-FLAGS-MISMATCH"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].level, "ERROR")
+        self.assertIn("ERR_GEN_ZLIB_1", hits[0].detail)
+        shallow = rpf_audit.audit_path(path, deep=False)
+        self.assertFalse([i for i in shallow if i.rule == "RES-FLAGS-MISMATCH"])
+
+    def test_plain_gap_report_counts_appended_holes(self):
+        import re
+
+        data = self._open("gap.rpf", {"a.txt": b"hello"})
+        path = self._write("gap.rpf", data)
+        base_gap = [i for i in rpf_audit.audit_path(path) if i.rule == "RPF-GAP"][0]
+        n0 = int(re.search(r"gaps ([\d,]+) of", base_gap.detail).group(1).replace(",", ""))
+        with open(path, "ab") as fh:
+            fh.write(b"\0" * 4096)
+        gap = [i for i in rpf_audit.audit_path(path) if i.rule == "RPF-GAP"][0]
+        n1 = int(re.search(r"gaps ([\d,]+) of", gap.detail).group(1).replace(",", ""))
+        self.assertEqual(n1 - n0, 4096)
+        self.assertIn("%", gap.detail)
+        self.assertIn("空隙", gap.detail_zh)
+        self.assertIn("%", gap.detail_zh)
+
+
 if __name__ == "__main__":
     unittest.main()

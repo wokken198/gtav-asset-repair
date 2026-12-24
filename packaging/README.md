@@ -30,14 +30,14 @@ the bundled engine.
 |---|---|---|
 | **Normal maps (DDS)** | Builds tangent-space normal maps from badge/emblem `.dds` files | `<input folder>\normals\…_n.dds` |
 | **Textures (YTD)** — *Analyze* | Reads archive headers and estimates savings | report panel only |
-| **Textures (YTD)** — *Compress* | Rescales textures inside `.ytd` | `<name>_lite.ytd` next to the source, plus `_lite_report.txt` |
+| **Textures (YTD)** — *Compress* | Rescales or reformats textures inside `.ytd` (three modes) | `.ytd` rewritten in place, `.bak` kept |
 | **Mip check (YTD)** — *Check* | One row per `.ytd` with its short mip-chain count | report table |
 | **Mip check** — *Fill selected* | Fills every short chain in the selected `.ytd` by the in-game rule | `.ytd` rewritten in place, `.bak` kept |
 | **Ped repair (YMT)** — *Check* | Compares each `.ymt` with its `.ydd` | report panel |
 | **Ped repair** — *Fix selected* | Repairs the `.ymt` of the ticked peds | `.ymt` rewritten, `.bak` kept |
 | **Ped repair** — *details & shoes* | Click a row for the detail card; pick a shoe sound and apply it to that ped | `.ymt` rewritten, `.bak` kept |
-| **Defragment (RPF)** | Gives the space freed by compression back to disk | `.rpf` rewritten, `.bak` kept |
-| **RPF diagnosis** | Read-only crash scan of `.rpf` archives (RSC7 headers, streams, oversize entries, deep YED tables and YFT collision octants) | report only |
+| **Defragment (RPF)** | Reclaims internal gaps in plain or AES / NG-encrypted archives; readable child RPFs are compacted recursively, locked ones stay untouched | `.rpf` rewritten, `.bak` kept |
+| **RPF diagnosis** | Read-only crash scan of `.rpf` archives; decrypts AES / NG tables, walks nested child archives, reports unused space; deep scan adds YED tables and YFT collision octants | report only |
 | **Convert Gen8→9** | Rewrites Legacy assets in the Enhanced layout (including `.yed` vtables) | mirror tree under the output folder |
 
 ---
@@ -67,8 +67,8 @@ Output is written next to each source file, in a `normals` subfolder. Existing n
      colour maps never go to BC4. Already-compressed
      textures are not re-encoded (only opaque BC3 → BC1); `script_rt` and skip-process textures stay
      untouched. Smaller files, but **verify in game**.
-4. `Analyze` shows what you would save without writing anything. `Compress` writes `<name>_lite.ytd`
-   and a short report next to it.
+4. `Analyze` shows what you would save without writing anything. `Compress` rewrites the `.ytd` in
+   place and keeps the original as `.bak` (when backups are on); the report is shown on the page.
 
 Only textures above 1024 px are resized; Option 3 can still reformat smaller textures. `script_rt_*`
 render targets and textures marked skip-processing / do-not-optimize are never reformatted.
@@ -98,9 +98,17 @@ barefoot, slippers, sneakers, high heels or boots; **Apply shoe** writes it to t
 
 ### 3.5 Defragment (RPF)
 
-Add the `.rpf` you edited, press `Defragment`. The file is rewritten with the freed blocks reclaimed
-and a `.bak` kept. Useful after compression: FiveM and the game stream faster when the archive is
-not full of holes.
+Add one or more `.rpf` archives and press `Defrag RPF`. Plain, AES and NG archives are compacted:
+stored payloads are copied unchanged and laid out contiguously, and the directory table is rewritten
+and re-encrypted under the same archive-level encryption. Entry flags and stored forms are kept.
+Child RPFs are compacted only when their table and entries can be read, and replaced only when the
+rebuild is smaller. Unreadable children stay untouched; NG/AES children inside a plain (OPEN)
+archive stay untouched too and are counted as locked. A `.bak` is kept by default.
+
+Every rewritten archive is read back and verified (encryption id, entry flags, stored-byte hashes)
+before it replaces the original. Encrypted archives are padded to 2,048 bytes at the end, so tail
+gaps smaller than 2 KB are not reclaimed. Useful after compression: FiveM and the game stream faster
+when the archive is not full of holes.
 
 ### 3.6 Convert Gen8 → Gen9
 
@@ -140,14 +148,23 @@ A 13 MB body file takes about 8 seconds; one car (body, `_hi` and paint) around 
 
 ### 3.7 RPF diagnosis
 
-Add one or more `.rpf` archives and press `Diagnose` for the quick scan, or `Deep scan` to also read the
-YED expression tables and the YFT collision octants. The page reports missing or wrong RSC7 headers,
-broken compression streams, entries that run past the archive, encrypted directories and empty YED
-vtables; a YFT octant map with an empty octant (`YFT-OCTANT-EMPTY`) or an out-of-range index
-(`YFT-OCTANT-BADIDX`) is a WARN that states the possible consequence (a collision query landing in an
-empty octant can read past the item array and crash with 0xC0000005; a latent risk, not a guaranteed
-crash; `octants is None` is legal). Nothing is written; an archive with no findings ends with an `OK`
-line.
+Add one or more `.rpf` archives and press `Diagnose` for the quick scan, or tick `Deep scan` to also
+read the YED expression tables and the YFT collision octants. AES / NG directory tables are
+decrypted through the vendored fivefury backend and checked like plain ones; nested child `.rpf`
+archives (plain or encrypted) are walked recursively.
+
+The page reports missing or wrong RSC7 headers, compression streams that do not decompress, entries
+that run past the archive and empty YED vtables. A YFT octant map with an empty octant
+(`YFT-OCTANT-EMPTY`) or an out-of-range index (`YFT-OCTANT-BADIDX`) is a WARN that states the
+possible consequence (a collision query landing in an empty octant can read past the item array and
+crash with 0xC0000005; a latent risk, not a guaranteed crash; `octants is None` is legal). With deep
+scan it also reports `RES-FLAGS-MISMATCH` when a resource entry with a standalone RSC7 header has
+word3/word4 different from the RPF TOC sysf/gfxf.
+
+Every archive, parent and child, gets a `GAP RPF-GAP` line with its unused space in bytes and
+percent. INFO notices (encrypted table, plain storage) are written to JSON only. Nothing is written
+to your files; an archive with no findings ends with an `OK` line. The report follows the UI
+language and switches in place without a rescan.
 
 ---
 
