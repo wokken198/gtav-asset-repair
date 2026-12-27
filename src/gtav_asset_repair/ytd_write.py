@@ -27,6 +27,13 @@ import struct
 from . import dds as _dds
 from . import ytd as _ytdmod   # for the vendored-path loader only
 
+# Extra gen9 texture-descriptor flag.  Ordinary gen9 textures carry 0x00260208;
+# render targets carry 0x00260228 (the G9_Flags value 2490920), i.e. this bit.
+# Verified on 2026-12-27: a texture with this bit converted to BC1 crashed
+# GTA5_Enhanced at 0x1E8368A (that path only accepts uncompressed formats);
+# clearing only this bit while keeping the identical BC1 payload stopped it.
+GEN9_RENDER_TARGET_BIT = 0x20
+
 # fields copied from the source archive, by offset inside the 0x80 byte record
 KEEP = ("vft", "dflags", "dim", "fmt", "tile", "x21", "img", "x24", "x26",
         "uclass", "srv_vft", "x60", "srv_dim", "x6a", "x6c")

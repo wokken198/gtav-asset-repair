@@ -82,6 +82,7 @@ class Texture:
     mips: int
     bytes: int = 0
     usage: str = ""
+    render_target: bool = False
 
     @property
     def expected_mips(self) -> int:
@@ -172,14 +173,23 @@ def inspect(paths: Iterable[str], core_dir: str = "", ps1: str = DEFAULT_PS1,
             warning = (f"this archive is {kind} but was parsed with --legacy; "
                        f"the reader always follows the header, so values are gen9")
         try:
-            archive = read_ytd(path)
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            archive = read_ytd(raw)
+            flags = {}
+            rt_bit = 0
+            if version == YTD_VERSION_GEN9:
+                from . import ytd_write as _ytd_write   # local: ytd_write imports this module
+                flags = _ytd_write.dump_headers(raw)
+                rt_bit = _ytd_write.GEN9_RENDER_TARGET_BIT
         except Exception as exc:                              # noqa: BLE001
             out.append(YtdInfo(file=path, textures=[], error=_read_error(exc, path),
                                warning=warning))
             continue
         textures = [Texture(name=t.name, width=t.width, height=t.height,
                             format=_format_name(t.format), mips=t.mip_count,
-                            bytes=len(t.data), usage=getattr(t.usage, "name", "") or "")
+                            bytes=len(t.data), usage=getattr(t.usage, "name", "") or "",
+                            render_target=bool(flags.get(t.name, {}).get("dflags", 0) & rt_bit))
                     for t in archive.textures]
         out.append(YtdInfo(file=path, textures=textures, error="", warning=warning))
     return out

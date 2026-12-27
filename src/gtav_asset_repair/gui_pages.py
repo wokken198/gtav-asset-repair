@@ -1040,7 +1040,8 @@ class YtdPage(_Page):
                     continue
                 entries = [lite.Entry(name=tex.name, file=tex.name, width=tex.width,
                                       height=tex.height, mips=tex.mips, format=str(tex.format),
-                                      usage=str(getattr(tex, "usage", "") or ""))
+                                      usage=str(getattr(tex, "usage", "") or ""),
+                                      render_target=bool(getattr(tex, "render_target", False)))
                            for tex in textures]
                 # Analyze has no pixel probe: unknown alpha is assumed present
                 # (conservative DXT5), the same default make_lite uses when a

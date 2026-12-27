@@ -6,7 +6,7 @@ of minutes, so everything that can fail cheaply is checked first.
 ## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q        # expect: Ran 205 tests, OK
+python -m unittest discover -s tests -q        # expect: Ran 208 tests, OK
 node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null
@@ -17,6 +17,9 @@ python -m json.tool dsh-plugin/locale/zh.json > /dev/null
   `pyproject.toml` and `dsh-plugin/package.json` (tests/test_gui.py checks all four).
 - `CHANGELOG.md` has a section for that version and no longer calls it
   `[Unreleased]`.
+- Run a documentation pass: check README, packaging, docs and DETAIL for the version,
+  test count, `--strength` default and removed rule names; read `docs/pitfalls.md` and
+  `docs/README.md`. A changed rule ships only when every description of it agrees.
 - `dsh-plugin/vendor/gtav_asset_repair/*.py` is byte-identical to
   `src/gtav_asset_repair/*.py`:
   `diff -r src/gtav_asset_repair dsh-plugin/vendor/gtav_asset_repair`.

@@ -115,7 +115,7 @@ Shrink the textures inside a `.ytd`, keeping the source.
 limit, snap to the nearest 1024/1536/2048 tier, or cap + reformat by the in-game rule: opaque → BC1,
 alpha → BC3, normal → BC5 (a normal with alpha keeps
 its format). Grey colour maps are not single-channel and never go to BC4. Compressed textures are
-not re-encoded (only an opaque BC3 becomes BC1); `script_rt`, skip-process and instrument-cluster
+not re-encoded (only an opaque BC3 becomes BC1); `script_rt`, skip-process and render-target-flagged
 textures keep their format, and only textures over 1024 px are resized.
 
 | pass | before | after | delta |
@@ -264,7 +264,7 @@ The footer link and the note in the corner are there because step 5 is not optio
 
 Eleven subcommands. Seven of them accept `--json` — `audit`, `ytd list`, `lite`, `mips check`,
 `ped check`, `gen8to9` and `rpf check` (`--json` alone prints to stdout, `--json path` writes a
-file; `ped check --json` takes a path only). `--work` and the exit-code convention are the same
+file; `ped check` and `ped shoes` take a path only). `--work` and the exit-code convention are the same
 everywhere:
 
 | command | what it does |
@@ -313,7 +313,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 - **pack** — rebuild a `.ytd` from XML + DDS. Pass `--original` with a reference archive so the gen9
   render-target bits survive; without them dashboard dials and similar scripted targets crash when drawn.
 - **lite** — `cap` cuts anything longer than the limit, `tier` snaps to 1024/1536/2048, `agg` also swaps
-  formats. `script_rt_*`, instrument-cluster dashboard textures, normal and spec maps keep their format,
+  formats. `script_rt_*`, render-target-flagged textures, normal and spec maps keep their format,
   and nothing under 1024 px is touched.
 - **ped check|fix** — `fix` is a dry run unless `--apply`, and it re-reads what it wrote.
 - **gen8to9** — Legacy folder in, Enhanced folder out. `.ytd` gets a new header and the same pixels,
@@ -355,7 +355,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v     # 205 tests
+python -m unittest discover -s tests -v     # 208 tests
 powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1   # exe + portable zip
 ```
 
@@ -367,7 +367,7 @@ tests/                   test_core.py, test_lite.py, test_ped.py, test_gui.py, t
 packaging/               PyInstaller entry point, build script, portable README
 dsh-plugin/              DeepSeek Harness bundle (the same operations as DSH tools)
 market/                  DSH market index entry
-docs/                    pitfalls.md, why-mips.md, ped-ymt-rules.md, fivefury-probe.md, images/
+docs/                    reference notes (index in docs/README.md) and images/
 ```
 
 Archives are read and written by a **vendored fivefury** build (Unlicense) plus a self-contained RPF7
@@ -507,7 +507,7 @@ gen9 地址的文件原样复制。一本 4 个表达式的字典不到一秒就
 命令行 `lite` 默认另存 `<name>_lite.ytd`，加 `--inplace` 才原地重写并留 `.bak`。
 三种模式：超限就缩、就近档位、或按游戏规律「封顶 + 转格式」：
 不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4。
-已压缩的不重压（仅不透明 BC3 → BC1）；`script_rt`、instrument-cluster 仪表贴图与标为跳过处理的贴图保持原样；1024 以下不缩放（方式 3 仍可转格式）。
+已压缩的不重压（仅不透明 BC3 → BC1）；`script_rt`、带 render-target 标志（gen9 描述符位）的贴图与标为跳过处理的贴图保持原格式；1024 以下不缩放（方式 3 仍可转格式）。
 
 实测：10 个贴图字典按 1024 封顶，文件 155.2 MB → 70.4 MB（−55%）；
 16 张 2048² 的 ped 字典缩到 1536，文件 −36%；386 个 Vehicle 的 796 张 Badge 重建为 256 DXT5 全链，−33%。
@@ -601,10 +601,10 @@ gtav-asset-repair rpf replace update.rpf common/data/action/branches.meta edited
 
 ## 命令行
 
-十个子命令（`normals`、`audit`、`scale`、`pack`、`ytd list`、`mips`、`lite`、`ped`、`rpf`、
-`gen8to9`）覆盖上面全部能力。其中六个支持 `--json`（`audit`、`ytd list`、`lite`、`mips check`、
-`ped check`、`gen8to9`），适合脚本批量跑。`rpf` 子命令另含 `ls`、`extract`、`replace`
-（明文 / AES / NG 通用；`rpf ls --json` 同样可用）。
+十一个顶层子命令（`normals`、`audit`、`scale`、`pack`、`ytd list`、`mips`、`lite`、`ped`、`rpf`、
+`gen8to9`、`yed`）覆盖上面全部能力。其中七个支持 `--json`（`audit`、`ytd list`、`lite`、`mips check`、
+`ped check`、`gen8to9`、`rpf check`），适合脚本批量跑。`rpf` 子命令另含 `ls`、`extract`、`replace`
+（明文 / AES / NG 通用；`rpf ls --json` 同样可用）；`ped shoes --json PATH` 也可输出 JSON。
 完整参数表见[英文的 CLI 一节](#cli)。
 
 ## 安全规则
@@ -613,8 +613,8 @@ gtav-asset-repair rpf replace update.rpf common/data/action/branches.meta edited
   在工具之外覆盖或删掉源文件，这里救不回来。
 - **留备份：** 任何原地写入都会留下 `<name>.bak`，且只有新文件被读回校验通过后才替换旧的 `.bak`。
 - **默认只演练：** `ped fix` 不加 `--apply` 只打印会改什么。
-- **不偷偷改格式：** 缩放只动尺寸；换格式只在「激进」模式，且跳过 `script_rt_*`、法线、
-  instrument-cluster 仪表贴图、spec 类（那些贴图的 alpha 存着 shader 数据）。
+- **不偷偷改格式：** 缩放只动尺寸；换格式只在「激进」模式，且跳过 `script_rt_*`、带
+  render-target 标志的贴图、法线、spec 类（那些贴图的 alpha 存着 shader 数据）。
 - **错误的输入会明确失败：** 把 gen9 当旧版读会得到全零尺寸，所以版本头会被校验，对不上就报错，
   而不是打印一堆看起来合理的垃圾。
 

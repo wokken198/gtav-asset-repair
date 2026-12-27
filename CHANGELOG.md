@@ -2,15 +2,24 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.9.2] - 2026-12-27
+
+### Fixed
+
+- **Option 3: gen9 render-target textures keep their original format.** A 657×184, 1-mip
+  A8R8G8B8 dashboard texture converted to BC1 hit a `0x80000003` breakpoint at
+  `GTA5_Enhanced.exe+0x1E8368A`. The trigger is the gen9 render-target descriptor bit
+  (`G9_Flags` 0x260228): the same BC1 payload without that bit did not crash, and the original
+  A8 format with the bit kept is safe. Textures carrying the flag now keep their original
+  format in Option 3, and the flag is preserved on write-back. Detection uses the descriptor
+  bit; the texture name does not matter.
+
 ## [0.9.1] - 2026-12-27
 
 ### Fixed
 
-- **Option 3 keeps instrument-cluster textures uncompressed**: a 657×184 A8R8G8B8 dashboard
-  texture (`2016-Cadillac-ATS-V-instrument-cluster`) converted to BC1 hit a `0x80000003`
-  breakpoint at `GTA5_Enhanced.exe+0x1E8368A`; that engine path only accepts uncompressed
-  formats. Names containing `instrument-cluster` / `instrument_cluster` / `instrumentcluster`
-  now keep their original format.
+- Option 3: dashboard instrument textures keep their original format.
+  The detection rule was revised in 0.9.2.
 
 ## [0.9.0] - 2026-12-25
 

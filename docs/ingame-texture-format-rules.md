@@ -361,7 +361,7 @@ descriptor 头只差两张的 `mips` 10→9 与 `plate_font` 的 `fmt` 87→77�
   再次实机反馈「顺利没问题」。
  如需完全对齐自带：把 4 张 BC7 重新编码成 DXT1、`plate_font` 保持未压缩——这属于另一项改动，未做。
 
-## 14. 2026-12-27 实机案例：instrument-cluster 贴图转 BC1 触发引擎断言（0x80000003）
+## 14. 2026-12-27 实机案例：gen9 render-target 标志贴图转 BC1 触发引擎断言（0x80000003）
 
 - 现象：GTA5_Enhanced.exe 1.0.1158.13 在街头流式加载时闪崩，CrashAnalyzer 报
   `0x80000003 BREAKPOINT @ GTA5_Enhanced.exe+0x1E8368A`（栈 9 帧固定：`+0x1E8368A ← +0x1E89B09
@@ -373,11 +373,20 @@ descriptor 头只差两张的 `mips` 10→9 与 `plate_font` 的 `fmt` 87→77�
   原版 A8R8G8B8 → Option 3 转成 BC1/DXT1。614 个 ytd 里 657×184 只有这一张。
 - 该贴图 usage=DEFAULT / usage_flags=0（不是 `script_rt_dials_*` 那种 SKIPPROCESSING 保护），
   所以「usage skip 才不动」的规则没挡住。
-- 修复（实测）：只把这一张恢复为原版 A8R8G8B8（657×184、1 mip，像素数据与原版逐字节相同），
-  其余 66 张不动 → 用户实机「不蹦了」。文件：`BK\vehicles_gen9\Cadillac ATS-V Coupe\emperor2.ytd`
-  （同目录留 `emperor2.ytd.bak`）；新文件 5,240,677 B，SHA256
-  `4CE7E152854B140BC7117D154A4B001CB7A54D5D83F018085DFEE70418887554`。
-- 规则：**instrument-cluster / 仪表类贴图不要按「不透明图 → BC1」来转；保留原（未压缩）格式。**
-  已实现（2026-12-27）：`lite.KEEP_FORMAT_HINTS` 加入 `instrument-cluster` / `instrument_cluster` /
-  `instrumentcluster`，`tests/test_lite.py` 加回归用例；全量 205 tests OK。
+- **根因（2026-12-27 单变量实机验证）**：原始 `alpha.ytd` 与崩溃版 `.bak` 的 gen9 描述符里，
+  只有这张贴图带 `dflags` 的 0x20 位（`0x260228`，即 G9_Flags `2490920`；其余 66 张是 `0x260208`）。
+  该位是 render-target 标志；对应引擎路径只接受未压缩格式（dump 的拒绝集是全部 BC 格式）。
+  - R0 = `.bak` 原样（带位 + BC1 657×184 1 mip）→ 实机崩（同签名）。
+  - R7 = 只把 `dflags` 从 `0x260228` 改为 `0x260208`（BC1 数据、尺寸、mip、vft/img 全不变）→
+    实机不崩（可进游戏、召车、发动）。
+  - S0 = 只把目标恢复 A8R8G8B8，保留 0x20 位和原始其余描述符 → 实机安全。
+  - ⇒ 贴图名字、1 mip、657 不是 4 的倍数都只是相关性；决定项是描述符的 0x20 位。
+  - 写回注意：不带 source 的 fivefury 默认写回会把 67 张的 `texture_vft` / `image_flags` 换成运行时
+    profile，并清掉目标的 0x20 位。写回必须走 `ytd_write.save(source=...)` 保留原描述符。
+- 规则（已实现，0.9.2）：**gen9 描述符带 render-target 位（0x20；G9_Flags 0x260228）的贴图不转格式
+  （Option 3 保持原格式，并保留该位）。** `script_rt` 名字只作 legacy/无 gen9 flag 时的兜底。
+  **Option 1/2（只缩放）与补 mip 不在本次实证范围内，行为未改**：带位贴图只缩尺寸或只补 mip 不会触发
+  这个 BC 断言（实证只到“带位 + 转 BC1”）；是否还存在其它语义风险未测。
+  `lite.Entry.render_target` 从 gen9 `dflags` 读取，`_keep_format` 用它保格式；`ytd.Texture.render_target`
+  供检查/GUI 使用，写回保留字段。回归用例在 `tests/test_lite.py`。
 - 注：此签名与 YFT octant（0xC0000005 @ 0x1CBA148）无关；也非 TDR/驱动（无 nvlddmkm 事件）。

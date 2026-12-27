@@ -14,8 +14,10 @@ so engraved lettering keeps its shape instead of becoming a bump.
 up the atlas border and a rectangle shows around the art.
 
 **Strength.** Measured on vanilla badges: median slope 0.7–2.3°, bevels 25–35°,
-flat areas 53–71 %. The default `--strength 4.5` lands in that range. Flat
-printed decals want 8–10, chrome or baked specular 4–5, text-only art 6–7.
+flat areas 53–71 %. The default `--strength` is 2.0 and matches vanilla badge
+intensity; raise it only if the result reads flat in game. Starting points when
+raising: chrome or baked specular 4–5, text-only art 6–7, flat printed decals
+8–10.
 
 **Green channel sign.** The G channel follows the *negative* height gradient
 (`-gy`). Writing `+gy` produces an engraving where vanilla has a raised badge —
@@ -44,6 +46,16 @@ render targets (dashboard dials and similar) crash when drawn — the classic
 
 XML → `.ytd` is lossy for `script_rt_*` textures in general. Always pack with
 `--original` when a reference archive is available.
+
+**The render-target bit also constrains format.** A gen9 texture carrying the
+render-target bit (`dflags` 0x20; `G9_Flags` 0x260228) must not be converted to
+a BC format by Option 3. Converting a 657×184, 1-mip A8R8G8B8 texture with that
+bit to BC1 hit a `0x80000003` breakpoint at `GTA5_Enhanced.exe+0x1E8368A`; the
+same BC1 payload with only the bit cleared did not crash, and keeping the bit
+with the original A8 format was safe. Detect the flag in the descriptor, not by
+the texture name, and preserve it on write-back. Resizing (Option 1/2) and mip
+filling are separate operations and were not implicated in this assertion. See
+[ingame-texture-format-rules.md](ingame-texture-format-rules.md) §14.
 
 **CodeWalker's DDS export flattens `A8R8G8B8`** to 8 bpp grayscale, so exported
 channel statistics lie for mask-style textures (plate fonts, glyph atlases).

@@ -1,4 +1,5 @@
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -7,12 +8,13 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from gtav_asset_repair import lite  # noqa: E402
+from gtav_asset_repair import lite, ytd, ytd_write  # noqa: E402
 
 
-def entry(name="tex", width=2048, height=2048, mips=12, fmt="D3DFMT_DXT5", usage=""):
+def entry(name="tex", width=2048, height=2048, mips=12, fmt="D3DFMT_DXT5", usage="",
+          render_target=False):
     return lite.Entry(name=name, file=name + ".dds", width=width, height=height, mips=mips,
-                      format=fmt, usage=usage)
+                      format=fmt, usage=usage, render_target=render_target)
 
 
 class TargetSizeTest(unittest.TestCase):
@@ -144,16 +146,36 @@ class PlanTest(unittest.TestCase):
                           pixels={"script_rt_dials_x": (True, False)})
         self.assertFalse(steps[0].reformat)
 
-    def test_instrument_cluster_keeps_its_format(self):
-        # 2026-12-27: a 657x184 A8R8G8B8 dashboard texture converted to BC1
-        # crashed the game at GTA5_Enhanced.exe+0x1E8368A (0x80000003); that
-        # code path only accepts uncompressed formats.
+    def test_render_target_flag_keeps_its_format(self):
+        # 2026-12-27 root cause: the gen9 render-target descriptor bit (0x20).
+        # The same 657x184 1-mip BC1 payload crashed with the bit and did not
+        # crash with only that bit cleared (R0 vs R7); the name is irrelevant.
+        name = "123 456"  # an arbitrary modder-chosen name
+        steps = lite.plan([entry(name=name, width=657, height=184, mips=1,
+                                 fmt="D3DFMT_A8R8G8B8", render_target=True)],
+                          "agg", 1024, pixels={name: (False, False)})
+        self.assertTrue(steps[0].skip)
+        self.assertFalse(steps[0].reformat)
+        self.assertEqual(steps[0].new_format, "D3DFMT_A8R8G8B8")
+
+    def test_instrument_cluster_name_without_the_flag_is_converted(self):
+        # Detection uses the descriptor flag; the texture name is irrelevant.
         name = "2016-Cadillac-ATS-V-instrument-cluster"
         steps = lite.plan([entry(name=name, width=657, height=184, mips=1,
                                  fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
                           pixels={name: (False, False)})
+        self.assertFalse(steps[0].skip)
+        self.assertTrue(steps[0].reformat)
+        self.assertEqual(steps[0].new_format, "D3DFMT_DXT1")
+
+    def test_cap_mode_resizes_render_targets_and_keeps_their_format(self):
+        steps = lite.plan([entry(name="123 456", width=2048, height=2048,
+                                 fmt="D3DFMT_A8R8G8B8", render_target=True)],
+                          "cap", 1024)
+        self.assertFalse(steps[0].skip)
+        self.assertTrue(steps[0].resize)
+        self.assertEqual(steps[0].new_width, 1024)
         self.assertFalse(steps[0].reformat)
-        self.assertEqual(steps[0].new_format, "D3DFMT_A8R8G8B8")
 
     def test_already_compressed_stays(self):
         for fmt in ("D3DFMT_BC7", "D3DFMT_ATI2", "D3DFMT_ATI1"):
@@ -235,6 +257,56 @@ class ReportHeaderTest(unittest.TestCase):
         self.assertIn("2.0 MB", line)
         self.assertIn("1.0 MB", line)
         self.assertIn("-50%", line)
+
+
+class RenderTargetFlagFileTest(unittest.TestCase):
+    """The gen9 0x20 descriptor bit is read from the file and survives a save."""
+
+    def _flagged_ytd(self, folder):
+        y = ytd_write._y()
+        texture = y.Texture.from_raw(bytes(4 * 4 * 4), 4, 4,
+                                     y.TextureFormat.A8R8G8B8, 1, name="123 456")
+        base = os.path.join(folder, "base.ytd")
+        ytd_write.save(y.Ytd(textures=[texture], game="gta5_enhanced"), base)
+        with open(base, "rb") as fh:
+            raw = fh.read()
+        original = ytd_write.dump_headers
+
+        def flagged_headers(data):
+            hints = original(data)
+            hints["123 456"]["dflags"] |= 0x20
+            return hints
+
+        ytd_write.dump_headers = flagged_headers
+        try:
+            out = os.path.join(folder, "flagged.ytd")
+            ytd_write.save(y.read_ytd(raw), out, source=raw)
+        finally:
+            ytd_write.dump_headers = original
+        return out
+
+    def test_inspect_and_export_read_the_flag_and_save_keeps_it(self):
+        # A directory under tests/_tmp; a freshly mkdtemp'd folder under the
+        # DSH TEMP can stall fivefury's NamedTemporaryFile on this host.
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_tmp", "flagtest")
+        os.makedirs(folder, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = self._flagged_ytd(folder)
+        info = ytd.inspect([path])[0]
+        self.assertTrue(info.textures[0].render_target)
+        self.assertTrue(info.textures[0].mips_ok)
+
+        tex_dir = os.path.join(folder, "tex")
+        os.makedirs(tex_dir)
+        dictionary, raw, entries = lite.export_native(path, tex_dir)
+        self.assertTrue(entries[0].render_target)
+        steps = lite.plan(entries, "agg", 1024, pixels={"123 456": (True, False)})
+        self.assertTrue(steps[0].skip)
+        self.assertFalse(steps[0].reformat)
+
+        out = os.path.join(folder, "resaved.ytd")
+        lite.pack_native(dictionary, raw, tex_dir, out, [])
+        self.assertTrue(ytd.inspect([out])[0].textures[0].render_target)
 
 
 class ProbePixelsTest(unittest.TestCase):

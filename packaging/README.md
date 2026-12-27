@@ -66,12 +66,12 @@ Output is written next to each source file, in a `normals` subfolder. Existing n
      in-game rule: opaque → BC1, alpha → BC3, normal → BC5 (a normal with alpha keeps its format); grey
      colour maps never go to BC4. Already-compressed
      textures are not re-encoded (only opaque BC3 → BC1); `script_rt`, skip-process and
-     instrument-cluster textures stay untouched. Smaller files, but **verify in game**.
+     render-target-flagged textures keep their format. Smaller files, but **verify in game**.
 4. `Analyze` shows what you would save without writing anything. `Compress` rewrites the `.ytd` in
    place and keeps the original as `.bak` (when backups are on); the report is shown on the page.
 
 Only textures above 1024 px are resized; Option 3 can still reformat smaller textures. `script_rt_*`
-render targets, instrument-cluster dashboard textures and textures marked skip-processing /
+render targets, textures carrying the gen9 render-target flag and textures marked skip-processing /
 do-not-optimize are never reformatted.
 
 ### 3.3 Mip check
@@ -231,7 +231,7 @@ levels short of the in-game rule (short side to 4) are flagged. 1-mip badges/dia
 render targets are not. Whether to fill them is your call.
 
 **Compression seems too gentle on some files.** Only textures above 1024 px are resized; `script_rt_*`,
-skip-process and instrument-cluster dashboard textures are never reformatted. Option 3 converts formats
+skip-process and render-target-flagged textures are never reformatted. Option 3 converts formats
 only by the in-game rule and leaves already-compressed textures alone (except opaque BC3 → BC1). The
 report says why for each.
 

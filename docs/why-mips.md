@@ -106,7 +106,8 @@ are exempt — the engine owns those and overwrites their mips while drawing.
 | `normals` | always emits a complete chain (`--max-mips` caps it) |
 | `scale` | keeps the input's mip depth and regenerates the levels for the new size |
 | `lite` | rescales textures and rebuilds their chains to match |
-| `mips check` / `mips fix` | reports short chains; `fix` regenerates the missing tail (short side to 4; 1-mip textures stay alone) |
+| `mips check` | reports short chains in `.ytd` textures and loose `.dds` files |
+| `mips fix` | rebuilds `.ytd` dictionaries, regenerating the missing tail (short side to 4; 1-mip textures stay alone) |
 | `pack` | writes whatever the DDS files contain — fix at the DDS stage |
 | Textures YTD page | lists a dictionary whose textures are missing usable mips in red, with an `N short mip` note |
 

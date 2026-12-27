@@ -2,7 +2,7 @@
 
 > 2026-12-22（0.8.9）：`rpf_audit.py` + `cli.py: cmd_rpf_check` + GUI `gui_pages.py: RpfDiagPage`。
 > 2026-12-25（0.9.0）：RPF 加密读写（`rpf ls / extract / replace`）、加密 defrag、诊断穿透加密、
-> `RPF-GAP` 空隙报告与 `RES-FLAGS-MISMATCH` 检查。CLI 与 GUI 都可用；全量 204 项测试通过。
+> `RPF-GAP` 空隙报告与 `RES-FLAGS-MISMATCH` 检查。CLI 与 GUI 都可用；当前全量 208 项测试通过。
 
 ## 用法
 

@@ -39,14 +39,15 @@ MIN_SIDE = 1024
 # caught by the old hints.
 NORMAL_TOKENS = ("n", "normal", "normalmap", "nrm", "nrml", "bump", "bumpmap")
 _NORMAL_NAME_RE = re.compile(r"(?:^|_)(?:%s)(?:_|$)" % "|".join(NORMAL_TOKENS))
-# 2026-12-27: a modded dashboard texture "2016-Cadillac-ATS-V-instrument-cluster"
-# (657x184, 1 mip, A8R8G8B8 -> BC1) hit 0x80000003 at GTA5_Enhanced.exe+0x1E8368A:
-# the code path that reads the texture only accepts uncompressed formats (the
-# breakpoint rejects every BC format code).  That texture has usage DEFAULT and
-# flags 0, so SKIPPROCESSING never protected it; keep instrument-cluster names
-# in their original format by name.
-KEEP_FORMAT_HINTS = ("script_rt", "instrument-cluster", "instrument_cluster",
-                     "instrumentcluster")
+# 2026-12-27: a modded dashboard texture ("2016-Cadillac-ATS-V-instrument-cluster",
+# 657x184, 1 mip, A8R8G8B8 -> BC1) hit 0x80000003 at GTA5_Enhanced.exe+0x1E8368A.
+# The trigger was the gen9 render-target descriptor bit (0x20 -> G9_Flags
+# 0x260228): with the identical 657x184 1-mip BC1 payload, clearing only that
+# bit stopped the crash (R0 vs R7), while keeping the bit with the original A8
+# stayed safe (S0).  The engine path behind the assertion only accepts
+# uncompressed formats.  Detection uses the descriptor flag, not the name.
+# `script_rt` stays as the legacy/name fallback when no gen9 flag is available.
+KEEP_FORMAT_HINTS = ("script_rt",)
 
 # Already-compressed formats are never re-encoded; only opaque DXT5 -> DXT1.
 COMPRESSED_FORMATS = ("DXT1", "DXT2", "DXT3", "DXT4", "DXT5", "ATI1", "ATI2",
@@ -73,6 +74,9 @@ class Entry:
     mips: int
     format: str
     usage: str = ""
+    # gen9 extra descriptor bit: script render target; its format must not be
+    # converted (the engine path for it only accepts uncompressed formats).
+    render_target: bool = False
 
 
 @dataclass
@@ -158,8 +162,11 @@ def _keep_format(entry: Entry) -> bool:
 
     The in-game data marks script_rt_* dials as SKIPPROCESSING and the
     uncompressed plate-font as SKIPPROCESSING too; SCRIPT is the script-written
-    usage.  Using the usage field avoids depending on modder-chosen names.
+    usage.  Using the usage field avoids depending on modder-chosen names.  The
+    gen9 render-target bit is read from the texture descriptor, not its name.
     """
+    if entry.render_target:
+        return True
     name = entry.name.lower()
     if any(hint in name for hint in KEEP_FORMAT_HINTS):
         return True
@@ -476,13 +483,16 @@ def export_native(ytd_path: str, folder: str):
         raw = fh.read()
     y = ytd_write._y()
     dictionary = y.read_ytd(raw)
+    flags = ytd_write.dump_headers(raw) if ytd_write.is_gen9(raw) else {}
     entries = []
     for texture in dictionary.textures:
         name = texture.name + ".dds"
         texture.save_dds(os.path.join(folder, name))
         entries.append(Entry(name=texture.name, file=name, width=texture.width,
                              height=texture.height, mips=texture.mip_count,
-                             format=_d3dfmt(texture), usage=texture.usage.name))
+                             format=_d3dfmt(texture), usage=texture.usage.name,
+                             render_target=bool(flags.get(texture.name, {}).get(
+                                 "dflags", 0) & ytd_write.GEN9_RENDER_TARGET_BIT)))
     return dictionary, raw, entries
 
 
