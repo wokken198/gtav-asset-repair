@@ -79,10 +79,10 @@ Shrinks the textures inside a `.ytd` and writes the result back.
 | `inplace` | overwrite the source and keep the previous file as `.bak`; otherwise a `<name>_lite.ytd` is written |
 | `out`, `json` | explicit output path, and an optional JSON report |
 
-Only textures over 1024 px are resized (option 3 can still reformat smaller textures). `script_rt_*`
-and skip-process textures keep their format even in aggressive mode. Already-compressed textures are
-not re-encoded (only opaque BC3 → BC1). The result is re-read before it is published, and nothing is
-written when the archive would not change.
+Only textures over 1024 px are resized (option 3 can still reformat smaller textures). `script_rt_*`,
+skip-process and instrument-cluster dashboard textures keep their format even in aggressive mode.
+Already-compressed textures are not re-encoded (only opaque BC3 → BC1). The result is re-read before
+it is published, and nothing is written when the archive would not change.
 
 ## gta_ped_check
 

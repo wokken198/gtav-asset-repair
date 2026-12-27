@@ -359,4 +359,25 @@ descriptor 头只差两张的 `mips` 10→9 与 `plate_font` 的 `fmt` 87→77�
   **实机结果（2026-12-22）：游玩约 1 小时，“顺畅愉快”——通过**；4 张 BC7 与 DXT5 的 `plate_font` 均未见异常。
   随后用户把 `vehshare.ytd` 与 AP / CP 的 replacevehicle、replaceped 相关 YTD 全部补 mip + Option 3，
   再次实机反馈「顺利没问题」。
-  如需完全对齐自带：把 4 张 BC7 重新编码成 DXT1、`plate_font` 保持未压缩——这属于另一项改动，未做。
+ 如需完全对齐自带：把 4 张 BC7 重新编码成 DXT1、`plate_font` 保持未压缩——这属于另一项改动，未做。
+
+## 14. 2026-12-27 实机案例：instrument-cluster 贴图转 BC1 触发引擎断言（0x80000003）
+
+- 现象：GTA5_Enhanced.exe 1.0.1158.13 在街头流式加载时闪崩，CrashAnalyzer 报
+  `0x80000003 BREAKPOINT @ GTA5_Enhanced.exe+0x1E8368A`（栈 9 帧固定：`+0x1E8368A ← +0x1E89B09
+  ← +0x1192EC0 ← +0x1C1F61D ← +0x953EDD ← +0x954F4C ← +0x95195B ← +0xCF185A ← +0x13871E`）。
+- 现场（dump 实测）：`[rdi+0x10]=0x291 (657)`、`[rdi+0x18]=0xB8 (184)`、`[rdi+0x30]=0x47`；
+  在 `+0x1E8367` 读 `[r14+7]=0x47` 后走到 `int3`。`0x47 = Rsc8TextureFormat.BC1_UNORM`。
+  该段代码的拒绝集恰好是全部 BC 格式（BC1/2/3/4/5/6H/7 及 sRGB 变体），只放行未压缩格式。
+- 对应贴图：`emperor2.ytd` 里的 `2016-Cadillac-ATS-V-instrument-cluster`，657×184、1 mip；
+  原版 A8R8G8B8 → Option 3 转成 BC1/DXT1。614 个 ytd 里 657×184 只有这一张。
+- 该贴图 usage=DEFAULT / usage_flags=0（不是 `script_rt_dials_*` 那种 SKIPPROCESSING 保护），
+  所以「usage skip 才不动」的规则没挡住。
+- 修复（实测）：只把这一张恢复为原版 A8R8G8B8（657×184、1 mip，像素数据与原版逐字节相同），
+  其余 66 张不动 → 用户实机「不蹦了」。文件：`BK\vehicles_gen9\Cadillac ATS-V Coupe\emperor2.ytd`
+  （同目录留 `emperor2.ytd.bak`）；新文件 5,240,677 B，SHA256
+  `4CE7E152854B140BC7117D154A4B001CB7A54D5D83F018085DFEE70418887554`。
+- 规则：**instrument-cluster / 仪表类贴图不要按「不透明图 → BC1」来转；保留原（未压缩）格式。**
+  已实现（2026-12-27）：`lite.KEEP_FORMAT_HINTS` 加入 `instrument-cluster` / `instrument_cluster` /
+  `instrumentcluster`，`tests/test_lite.py` 加回归用例；全量 205 tests OK。
+- 注：此签名与 YFT octant（0xC0000005 @ 0x1CBA148）无关；也非 TDR/驱动（无 nvlddmkm 事件）。

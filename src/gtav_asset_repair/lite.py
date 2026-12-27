@@ -39,7 +39,14 @@ MIN_SIDE = 1024
 # caught by the old hints.
 NORMAL_TOKENS = ("n", "normal", "normalmap", "nrm", "nrml", "bump", "bumpmap")
 _NORMAL_NAME_RE = re.compile(r"(?:^|_)(?:%s)(?:_|$)" % "|".join(NORMAL_TOKENS))
-KEEP_FORMAT_HINTS = ("script_rt",)
+# 2026-12-27: a modded dashboard texture "2016-Cadillac-ATS-V-instrument-cluster"
+# (657x184, 1 mip, A8R8G8B8 -> BC1) hit 0x80000003 at GTA5_Enhanced.exe+0x1E8368A:
+# the code path that reads the texture only accepts uncompressed formats (the
+# breakpoint rejects every BC format code).  That texture has usage DEFAULT and
+# flags 0, so SKIPPROCESSING never protected it; keep instrument-cluster names
+# in their original format by name.
+KEEP_FORMAT_HINTS = ("script_rt", "instrument-cluster", "instrument_cluster",
+                     "instrumentcluster")
 
 # Already-compressed formats are never re-encoded; only opaque DXT5 -> DXT1.
 COMPRESSED_FORMATS = ("DXT1", "DXT2", "DXT3", "DXT4", "DXT5", "ATI1", "ATI2",

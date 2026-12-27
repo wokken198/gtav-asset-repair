@@ -144,6 +144,17 @@ class PlanTest(unittest.TestCase):
                           pixels={"script_rt_dials_x": (True, False)})
         self.assertFalse(steps[0].reformat)
 
+    def test_instrument_cluster_keeps_its_format(self):
+        # 2026-12-27: a 657x184 A8R8G8B8 dashboard texture converted to BC1
+        # crashed the game at GTA5_Enhanced.exe+0x1E8368A (0x80000003); that
+        # code path only accepts uncompressed formats.
+        name = "2016-Cadillac-ATS-V-instrument-cluster"
+        steps = lite.plan([entry(name=name, width=657, height=184, mips=1,
+                                 fmt="D3DFMT_A8R8G8B8")], "agg", 1024,
+                          pixels={name: (False, False)})
+        self.assertFalse(steps[0].reformat)
+        self.assertEqual(steps[0].new_format, "D3DFMT_A8R8G8B8")
+
     def test_already_compressed_stays(self):
         for fmt in ("D3DFMT_BC7", "D3DFMT_ATI2", "D3DFMT_ATI1"):
             steps = lite.plan([entry(name="body", fmt=fmt)], "agg", 1024,

@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -113,7 +113,7 @@ LANG = {
         "convert.act.skipped": "skipped",
         "convert.act.failed": "failed",
     "page.rpf.title": "Defragment (RPF)",
-    "page.rpf.sub": "Rebuilds a plain or AES / NG-encrypted RPF so its stored payloads sit contiguously again and the gaps left by replaced entries are reclaimed. The archive-level encryption, entry flags and stored forms are kept unchanged. Child RPFs are compacted only when their table and entries can be read: a child is replaced only when the rebuild is smaller; unreadable children, and NG/AES children inside a plain (OPEN) archive, are left untouched and counted as locked. Every rewritten archive is read back and verified before it replaces the original. Encrypted archives are padded to 2,048 bytes at the end, so smaller tail gaps are not reclaimed.",
+    "page.rpf.sub": "Rebuilds a plain or AES / NG-encrypted RPF so payloads sit contiguously and gaps from replaced entries are reclaimed. Archive encryption, entry flags and stored forms stay unchanged. Only readable child RPFs are compacted, and only when the result is smaller; unreadable children and NG/AES children in a plain archive are kept and counted as locked. Each rebuild is verified before it replaces the original; encrypted archives keep the 2,048-byte end padding.",
         "mips.files": "YTD files",
         "mips.add": "Add YTD",
         "mips.add_dir": "Add folder",
@@ -188,14 +188,15 @@ LANG = {
         "mode.agg": "Option 3 \u00b7 Cap + in-game format rules",
         "mode.cap.desc": "Longer than {cap} \u2192 scaled down to {cap}; smaller textures stay untouched.",
         "mode.tier.desc": "The long edge drops to the closest of 1024 / 1536 / 2048 below it.",
-        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5 (normal with alpha keeps its format); grey colour maps never go to BC4; compressed stay (opaque BC3 → BC1); script_rt untouched.",
+        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5 (normal with alpha keeps its format); grey colour maps never go to BC4; compressed stay (opaque BC3 → BC1); script_rt and instrument-cluster textures untouched.",
         "help.ytd": (
             "Cap - anything longer than the limit is scaled down to it.\n"
             "Tier - the long edge snaps to 1024 / 1536 / 2048.\n"
             "Option 3 - Cap, plus in-game format rules: opaque -> BC1, alpha -> BC3,\n"
             "normal -> BC5 (normal with alpha keeps its format). Grey colour maps are\n"
             "not single-channel and never go to BC4. Already-compressed textures are\n"
-            "not re-encoded (opaque BC3 -> BC1 only); script_rt targets stay as they are.\n"
+            "not re-encoded (opaque BC3 -> BC1 only); script_rt and instrument-cluster\n"
+            "textures stay as they are.\n"
             "Resized mip chains stop when the short side reaches 4 (same rule as Mip check).\n"
             "Test the result in game."
         ),
@@ -335,7 +336,7 @@ LANG = {
         "convert.act.skipped": "已跳过",
         "convert.act.failed": "失败",
         "page.rpf.title": "整理碎片（RPF）",
-        "page.rpf.sub": "重建明文或 AES/NG 加密的 RPF，让存储数据重新连续排布，回收被替换条目留下的内部空隙。档案级加密、条目标志与存储形态保持不变。子 RPF 只有在目录表和条目都能读出时才会整理，且仅在重建后更小时替换；读不全的子档、以及明文档里的 NG/AES 子档原样保留并计入 locked。每个重写结果都读回校验，通过后才替换原档。加密档末尾按约定补齐到 2,048 字节，更小的尾部空隙不会回收。",
+        "page.rpf.sub": "重建明文或 AES/NG 加密的 RPF，让存储数据重新连续排布，回收被替换条目的空隙。档案加密、条目标志与存储形态不变。只整理可读且重建后更小的子 RPF；读不全的子档与明文档里的 NG/AES 子档原样保留并计入 locked。每次重建读回校验后才替换原档；加密档末尾保持 2,048 字节补齐。",
         "mips.files": "YTD 文件",
         "mips.add": "添加 YTD",
         "mips.add_dir": "添加文件夹",
@@ -410,13 +411,13 @@ LANG = {
         "mode.agg": "方式 3 · 封顶 + 按游戏规律转格式",
         "mode.cap.desc": "超过 {cap} \u2192 缩到 {cap}；更小的贴图不动。",
         "mode.tier.desc": "长边就近下调到 1024 / 1536 / 2048。",
-        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 不动。",
+        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 与 instrument-cluster 仪表贴图不动。",
         "help.ytd": (
             "上限：长边超过限制就压到限制。\n"
             "档位：长边就近落到 1024 / 1536 / 2048。\n"
             "方式 3：在上限基础上按游戏规律转格式——不透明→BC1，带 alpha→BC3，\n"
             "法线→BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；\n"
-            "已压缩的不重压（仅不透明 BC3→BC1）；script_rt 不动。\n"
+            "已压缩的不重压（仅不透明 BC3→BC1）；script_rt 与 instrument-cluster 仪表贴图不动。\n"
             "缩放后的 mip 也按游戏规律生成（短边到 4 就停，与 MIP 检查一致）。压完请进游戏验证。"
         ),
         "files": "文件",
@@ -582,7 +583,7 @@ LANG["zh"].update({k: v for k, v in PED_TEXT["zh"].items()})
 RPFDIAG_TEXT = {
     "en": {
         "page.rpfdiag.title": "RPF diagnosis",
-        "page.rpfdiag.sub": "Read-only structural scan of .rpf archives. AES / NG directory tables are decrypted and checked like plain ones, and nested child archives (plain or encrypted) are inspected too. Checks: missing or wrong RSC7 headers, broken compression streams, out-of-range entries, and with deep scan the YED tables (VFT, expression count), YFT collision octants (empty or out-of-range entries are WARN), and RSC7 word3/word4 that disagree with the RPF TOC sysf/gfxf (RES-FLAGS-MISMATCH). Each archive, parent and child, gets an unused-space report (RPF-GAP). Nothing is modified; INFO notices are JSON-only.",
+    "page.rpfdiag.sub": "Read-only structural scan of .rpf archives: AES / NG directory tables are decrypted and checked like plain ones, and nested child archives (plain or encrypted) are scanned too. Checks cover RSC7 headers, compression streams and entry bounds; deep scan adds YED tables (VFT, expression count), YFT collision octants (WARN when empty or out of range) and RSC7 word3/word4 vs the RPF TOC sysf/gfxf (RES-FLAGS-MISMATCH). Every archive gets a gap report (RPF-GAP). Nothing is modified; INFO notices are JSON-only.",
         "rpfdiag.files": "Archives",
         "rpfdiag.report": "Report",
         "rpfdiag.start": "Diagnose",
@@ -595,7 +596,7 @@ RPFDIAG_TEXT = {
     },
     "zh": {
         "page.rpfdiag.title": "RPF 诊断",
-        "page.rpfdiag.sub": "只读扫描 .rpf 结构。AES/NG 加密目录表解密后与明文一样逐条检查，并递归穿透明文或加密的嵌套子档。检查：RSC7 头缺失或错误、压缩流损坏、条目越界；深度扫描再查 YED 表（VFT、表达式数量）、YFT 碰撞八分位（空项或索引越界报 WARN），以及独立 RSC7 头的 word3/word4 与 RPF TOC sysf/gfxf 不一致（RES-FLAGS-MISMATCH）。每个档案（母档与每个子档）给出空隙报告（RPF-GAP）。不改动任何文件；INFO 提示只写入 JSON。",
+        "page.rpfdiag.sub": "只读扫描 .rpf 结构：AES/NG 目录表解密后与明文同样检查，并递归检查嵌套子档。检查 RSC7 头、压缩流与条目越界；深度扫描另查 YED 表（VFT、表达式数量）、YFT 碰撞八分位（空项或索引越界报 WARN），以及 RSC7 头 word3/word4 与 RPF TOC sysf/gfxf 是否一致（RES-FLAGS-MISMATCH）。每个档案给出空隙报告（RPF-GAP）。不改动文件；INFO 只写入 JSON。",
         "rpfdiag.files": "RPF 文件",
         "rpfdiag.report": "报告",
         "rpfdiag.start": "诊断",

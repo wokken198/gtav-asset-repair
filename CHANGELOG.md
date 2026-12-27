@@ -2,6 +2,16 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.9.1] - 2026-12-27
+
+### Fixed
+
+- **Option 3 keeps instrument-cluster textures uncompressed**: a 657×184 A8R8G8B8 dashboard
+  texture (`2016-Cadillac-ATS-V-instrument-cluster`) converted to BC1 hit a `0x80000003`
+  breakpoint at `GTA5_Enhanced.exe+0x1E8368A`; that engine path only accepts uncompressed
+  formats. Names containing `instrument-cluster` / `instrument_cluster` / `instrumentcluster`
+  now keep their original format.
+
 ## [0.9.0] - 2026-12-25
 
 ### Changed
