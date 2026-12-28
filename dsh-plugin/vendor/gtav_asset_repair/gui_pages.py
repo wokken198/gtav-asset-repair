@@ -374,16 +374,53 @@ class _Page:
 
 
 class RichDesc(tk.Text):
-    """Two-line description where {cap} renders bold, so the number reads as a variable."""
+    """Wrapped description where {cap} renders bold and the height follows the text.
 
-    def __init__(self, master, app, owner, lines=2):
+    A fixed ``height`` cut off or spilled past the bottom of the card as soon as
+    the window narrowed or the text switched language.  The widget counts its
+    wrapped display lines and requests that many; the cards around it size
+    themselves from the result instead of from a fixed pixel height.
+    """
+
+    def __init__(self, master, app, owner, lines=1):
         super().__init__(master, height=lines, width=10, wrap="word", bd=0, highlightthickness=0,
                          bg=app.c("card"), fg=app.c("faint"), font=_font(8), cursor="arrow",
                          takefocus=0, spacing1=1, spacing3=0)
         self.app = app
         self._owner = owner
+        self._min_lines = lines
+        self._fit_after = None
+        self._last_width = 0
         self.tag_configure("b", font=_font(8, True), foreground=app.c("fg"))
         self.configure(state="disabled")
+        self.bind("<Configure>", self._on_resize)
+
+    def _on_resize(self, event=None):
+        width = event.width if event is not None else self.winfo_width()
+        if width == self._last_width:
+            return
+        self._last_width = width
+        self._schedule_fit()
+
+    def _schedule_fit(self):
+        if self._fit_after is not None:
+            return
+        try:
+            self._fit_after = self.after_idle(self._fit_height)
+        except tk.TclError:
+            self._fit_after = None
+
+    def _fit_height(self):
+        self._fit_after = None
+        try:
+            count = self.count("1.0", "end", "displaylines")
+        except tk.TclError:
+            return
+        if isinstance(count, tuple):
+            count = count[0] if count else 0
+        wanted = max(self._min_lines, int(count or 1))
+        if int(self.cget("height")) != wanted:
+            self.configure(height=wanted)
 
     def bind_text(self, key, cap=False):
         self._key = key
@@ -403,6 +440,7 @@ class RichDesc(tk.Text):
         else:
             self.insert("end", template)
         self.configure(state="disabled")
+        self._schedule_fit()
 
     def apply_theme(self):
         self.configure(bg=self.app.c("card"), fg=self.app.c("faint"))
@@ -433,23 +471,12 @@ class ModePanel(tk.Frame):
         self._bind_card(tier, lite.MODE_TIER)
         self.card_tier = tier
 
-        # Mode 4 sits under mode 1 and spans the same width: it never resizes, so it has
-        # no business sharing the long-edge column.
-
-        # three equal blocks side by side: the row is fixed height and splits its
-        # width three ways, so the cards stay the same size whatever the window does
-        # mode 1 across the top; below it a narrow "long edge" column on the left and
-        # modes 2 + 3 stacked on the right, all four blocks the same height
-        # 98 instead of 80: the "Cap + format rules" card carries a two-line
-        # description (the one-line variant cut it off at "grey ->").
-        unit = int(98 * app.sx)
-
-        tier.configure(height=unit)
-        tier.pack_propagate(False)
-
-        row = tk.Frame(self, bg=app.c("bg"), height=unit * 2 + 6)
+        # Mode 1 spans the top; below it the long-edge column sits on the left and
+        # modes 2 + 3 stack on the right.  Card heights follow their wrapped text:
+        # a fixed pixel height clipped the descriptions as soon as the window
+        # narrowed or the language changed.
+        row = tk.Frame(self, bg=app.c("bg"))
         row.pack(fill="x", pady=(8, 0))
-        row.pack_propagate(False)
         app.style_widget(row, "bg")
 
         card_limit = Card(row, app, "ytd.limit")
@@ -485,16 +512,14 @@ class ModePanel(tk.Frame):
 
         self.card_cap = Card(stack, app, "mode.cap")
         self.card_cap.pack(fill="both", expand=True)
-        self.card_cap.pack_propagate(False)
         self.desc_cap = RichDesc(self.card_cap.body, app, self, lines=1)
         self.desc_cap.pack(fill="x", pady=(2, 0))
         self.desc_cap.bind_text("mode.cap.desc", cap=True)
         self._bind_card(self.card_cap, lite.MODE_CAP)
 
-        self.card_agg = Card(stack, app, "mode.agg")
+        self.card_agg = Card(stack, app, "mode.agg", "help.ytd")
         self.card_agg.pack(fill="both", expand=True, pady=(6, 0))
-        self.card_agg.pack_propagate(False)
-        self.desc_agg = RichDesc(self.card_agg.body, app, self, lines=2)
+        self.desc_agg = RichDesc(self.card_agg.body, app, self, lines=1)
         self.desc_agg.pack(fill="x", pady=(2, 0))
         self.desc_agg.bind_text("mode.agg.desc", cap=True)
         self._bind_card(self.card_agg, lite.MODE_AGGRESSIVE)
@@ -510,7 +535,8 @@ class ModePanel(tk.Frame):
                 widget.configure(cursor="hand2")
             except tk.TclError:
                 pass
-            widget.bind("<Button-1>", hit)
+            if not isinstance(widget, HelpDot):
+                widget.bind("<Button-1>", hit)
             for child in widget.winfo_children():
                 walk(child)
 

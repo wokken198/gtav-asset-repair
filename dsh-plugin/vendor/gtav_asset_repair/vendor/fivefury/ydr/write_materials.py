@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import struct
+import warnings
 from collections.abc import Callable, Sequence
 
 from ..binary import align
@@ -172,11 +173,30 @@ def _merge_gen9_material_parameters(
             for actual, expected in zip(actual_values, default_values, strict=True)
         ):
             continue
-        raise ValueError(
-            f"Legacy shader parameter '{parameter_name}' has no Gen9 equivalent "
-            f"for shader '{gen9_definition.name}'"
+        warnings.warn(
+            LegacyShaderParameterDropped(parameter_name, gen9_definition.name, value),
+            stacklevel=2,
         )
     return merged
+
+
+class LegacyShaderParameterDropped(UserWarning):
+    """A legacy-only material parameter was dropped: Gen9 has no slot for it.
+
+    The writer keeps going so that an old mod's non-default legacy value does
+    not abort the whole resource conversion.  Callers can capture this warning
+    to report exactly which shader parameter and value were lost; the Gen9
+    shader uses its own default for the dropped parameter.
+    """
+
+    def __init__(self, parameter_name: str, shader_name: str, value) -> None:
+        super().__init__(
+            f"Legacy shader parameter '{parameter_name}' has no Gen9 equivalent "
+            f"for shader '{shader_name}'; dropped value {value!r}"
+        )
+        self.parameter_name = str(parameter_name)
+        self.shader_name = str(shader_name)
+        self.value = value
 
 
 def _normalize_gen9_parameters(gen9_definition, parameters: dict[str, object]) -> dict[str, object]:

@@ -22,12 +22,14 @@ actually changes, measured on those pairs:
   drawable codec does that round trip losslessly: on all 41 vanilla ped
   drawables every GPU channel -- positions, normals, tangents, texcoords,
   colours, blend weights/indices, bone ids, indices -- comes back value for
-  value, and material parameters survive except the gen8-only ones gen9
-  dropped.  See :func:`convert_ydd` for the three data defects it compensates.
+  value.  Material parameters Gen9 can represent survive; legacy-only ones are
+  dropped and named in the conversion note.  See :func:`convert_ydd` for the
+  three data defects it compensates.
 * ``.yft``  goes 162 -> 171 and needs a full fragment rebuild: the gen9
   runtime tables differ for every fragment object, and vertex buffers are
   re-encoded.  All 24 shipped vehicle fragments convert with every mesh channel
-  and material value intact (see :func:`convert_yft` for the two header values
+  and shared material value intact; legacy-only material parameters are dropped
+  and named in the note (see :func:`convert_yft` for the two header values
   that have to be pinned).  The bound vertices are stored quantised in gen9, so
   collision geometry comes back within one int16 step (about 1e-5 of the
   bound size) -- that is a property of the gen9 container, not of this code.
@@ -41,9 +43,11 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import math
 import os
 import shutil
 import struct
+import warnings
 import zlib
 from dataclasses import dataclass, field
 
@@ -566,6 +570,7 @@ def _prepare_ydd(ydd, gen9, hashing) -> list[str]:
     """Pin gen9 header values and drop material parameters gen9 no longer has."""
     library = gen9.load_gen9_shader_library()
     dropped: list[str] = []
+    warning_type = _legacy_parameter_warning_type()
     for _hash, _model, mesh in _iter_meshes(ydd):
         mesh.vertex_buffer_flags = GEN9_VERTEX_BUFFER_FLAGS
         material = getattr(mesh, "material", None)
@@ -575,11 +580,25 @@ def _prepare_ydd(ydd, gen9, hashing) -> list[str]:
         if shader is None:
             raise UnsupportedResource(
                 f"no gen9 shader definition for '{material.shader_name}'")
+        legacy_defaults = {
+            definition.name.casefold(): definition.default_value
+            for definition in (getattr(material.shader_definition, "parameters", ()) or ())
+            if not definition.is_texture
+        }
         kept_parameters = []
         for parameter in material.parameters or ():
             if parameter.name and shader.get_parameter(parameter.name) is None:
                 if parameter.name not in dropped:
                     dropped.append(parameter.name)
+                is_texture = str(getattr(parameter, "type_name", "")).lower() == "texture"
+                if (not is_texture and parameter.value is not None
+                        and not _parameter_is_default(
+                            parameter.value,
+                            legacy_defaults.get(parameter.name.casefold()))):
+                    warnings.warn(
+                        warning_type(parameter.name, shader.name, parameter.value),
+                        stacklevel=2,
+                    )
                 continue
             kept_parameters.append(parameter)
         material.parameters = kept_parameters
@@ -1006,8 +1025,9 @@ def convert_yft(raw: bytes) -> tuple[bytes, str]:
 
     The fragment is decoded, the two gen9 header values are pinned, and the file
     is rebuilt against the gen9 runtime tables.  Every mesh channel, every
-    material parameter, and every physics LOD survives; the bound geometry is
-    re-quantised to int16, which is how gen9 stores it.
+    material parameter Gen9 can represent, and every physics LOD survives;
+    legacy-only parameters are dropped and named in the note.  The bound
+    geometry is re-quantised to int16, which is how gen9 stores it.
 
     A fragment whose mesh header lost its vertex declaration is repaired with
     the retail base mesh; the returned note says so.  Returns ``(payload, note)``.
@@ -1021,7 +1041,13 @@ def convert_yft(raw: bytes) -> tuple[bytes, str]:
     _prepare_yft(yft)
     note = _fill_base_meshes(_collect_yft_meshes(yft))
     yft.version = GEN9_YFT_VERSION
-    converted = yft_api.build_yft_bytes(yft)
+    warning_type = _legacy_parameter_warning_type()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", warning_type)
+        converted = yft_api.build_yft_bytes(yft)
+    dropped = _dropped_parameter_note(caught)
+    if dropped:
+        note = "%s; %s" % (note, dropped) if note else dropped
     return converted, note
 
 
@@ -1125,7 +1151,66 @@ def readback_yed_problems(source: bytes, converted: bytes) -> list[str]:
     return []
 
 
-def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
+def _legacy_parameter_warning_type():
+    """The vendored warning class; imported lazily so vendor/ is on sys.path."""
+    return importlib.import_module(
+        "fivefury.ydr.write_materials").LegacyShaderParameterDropped
+
+
+def _format_parameter_value(value) -> str:
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return str(int(number)) if number.is_integer() else "%g" % number
+    if isinstance(value, (tuple, list)):
+        return "(" + ", ".join(_format_parameter_value(part) for part in value) + ")"
+    return repr(value)
+
+
+def _parameter_is_default(value, default) -> bool:
+    """True when a legacy material value equals the legacy shader default."""
+    if default is None:
+        return False
+    actual_values = value if isinstance(value, tuple) else (value,)
+    default_values = default if isinstance(default, tuple) else (default,)
+    if len(actual_values) != len(default_values):
+        return False
+    try:
+        return all(
+            math.isclose(float(actual), float(expected), rel_tol=1e-6, abs_tol=1e-6)
+            for actual, expected in zip(actual_values, default_values, strict=True))
+    except (TypeError, ValueError):
+        return False
+
+
+def _dropped_parameter_note(caught) -> str:
+    """One line listing legacy-only material parameters the Gen9 writer dropped."""
+    warning_type = _legacy_parameter_warning_type()
+    grouped: dict[tuple[str, str], dict[str, int]] = {}
+    total = 0
+    for item in caught:
+        message = item.message
+        if not isinstance(message, warning_type):
+            continue
+        total += 1
+        key = (str(message.shader_name), str(message.parameter_name))
+        bucket = grouped.setdefault(key, {})
+        shown = _format_parameter_value(message.value)
+        bucket[shown] = bucket.get(shown, 0) + 1
+    if not total:
+        return ""
+    parts = []
+    for (shader, parameter), values in grouped.items():
+        rendered = ", ".join(
+            ("%s x%d" % (value, count)) if count > 1 else value
+            for value, count in values.items())
+        parts.append("%s.%s = %s" % (shader, parameter, rendered))
+    return "dropped %d legacy-only material parameter(s) (no Gen9 slot): %s" % (
+        total, "; ".join(parts))
+
+
+def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str, str]:
     """Convert one resource by extension; returns (payload, action, note).
 
     ``action`` is ``"converted"`` for .ytd, ``"copied"`` for the version-identical
@@ -1155,7 +1240,12 @@ def convert_bytes(raw: bytes, filename: str) -> tuple[bytes, str]:
                 f"{type(exc).__name__}: {exc}") from exc
     if ext == ".ydd":
         try:
-            return convert_ydd(raw), "converted", ""
+            _ytdmod._load_reader()
+            warning_type = _legacy_parameter_warning_type()
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", warning_type)
+                out = convert_ydd(raw)
+            return out, "converted", _dropped_parameter_note(caught)
         except UnsupportedResource:
             raise
         except Exception as exc:  # noqa: BLE001 - the reason is reported, not swallowed

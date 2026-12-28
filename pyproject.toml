@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gtav-asset-repair"
-version = "0.9.2"
+version = "0.9.3"
 description = "Small GTA V asset helpers: badge normal maps, CPedVariationInfo auditing, DDS rescaling, YTD packing"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["numpy", "Pillow"]
+dependencies = ["numpy", "Pillow", "pycryptodome"]
 keywords = ["gta5", "modding", "dds", "normal-map", "ytd", "rpf", "codewalker"]
 classifiers = [
     "Development Status :: 3 - Alpha",

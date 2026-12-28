@@ -2,12 +2,13 @@
 
 > 2026-12-22（0.8.9）：`rpf_audit.py` + `cli.py: cmd_rpf_check` + GUI `gui_pages.py: RpfDiagPage`。
 > 2026-12-25（0.9.0）：RPF 加密读写（`rpf ls / extract / replace`）、加密 defrag、诊断穿透加密、
-> `RPF-GAP` 空隙报告与 `RES-FLAGS-MISMATCH` 检查。CLI 与 GUI 都可用；当前全量 208 项测试通过。
+> `RPF-GAP` 空隙报告与 `RES-FLAGS-MISMATCH` 检查。CLI 与 GUI 都可用；当前全量 209 项测试通过。
+> 2026-12-27（未发布）：`RES-FLAGS-MISMATCH` 提前到默认浅扫（deep 也照常检查）。
 
 ## 用法
 
 ```bash
-gtav-asset-repair rpf check "<包或目录>"      # 浅扫（条目级）
+gtav-asset-repair rpf check "<包或目录>"      # 浅扫（条目级；含 RSC7/TOC flags）
 gtav-asset-repair rpf check "<包>" --deep     # 深扫：YED 表 + YFT 碰撞 octant
 gtav-asset-repair rpf check "<包>" --json -   # JSON（stdout 独占；人类行全走 stderr）
 play.bat rpf check "<包>" --deep              # 不动 PATH 的跑法
@@ -31,7 +32,7 @@ play.bat rpf check "<包>" --deep              # 不动 PATH 的跑法
 | WARN（deep） | `YFT-OCTANT-EMPTY` / `YFT-OCTANT-BADIDX` | `phBoundGeometry` 有 octant 表但某个 octant 为空，或条目索引越过顶点数组 → 碰撞查询可能越界读取、可能崩。**`octants is None` 不算**。每个 YFT 每类一条：列 child、空 octant、示例计数 + 现象与可能的后果 |
 | WARN | `NESTED-RPF-UNREADABLE` | 子包目录表解析失败 |
 | WARN | `YED-NO-EXPRESSIONS`（deep） | yed 没有表达式（提示） |
-| ERROR（deep） | `RES-FLAGS-MISMATCH` | resource 条目的载荷是独立 RSC7 blob 时，头 word3/word4（sysf/gfxf）与 RPF TOC 的 sysf/gfxf 不一致 → 引擎按 TOC 段大小解压 → zlib 失败（ERR_GEN_ZLIB_1）/ 崩溃。只比较以 RSC7 开头的载荷；正常“无头压缩载荷”不比较 |
+| ERROR（默认浅扫） | `RES-FLAGS-MISMATCH` | resource 条目的载荷是独立 RSC7 blob 时，头 word3/word4（sysf/gfxf）与 RPF TOC 的 sysf/gfxf 不一致 → 引擎按 TOC 段大小解压 → zlib 失败（ERR_GEN_ZLIB_1）/ 崩溃。只比较以 RSC7 开头的载荷；正常“无头压缩载荷”不比较 |
 | GAP | `RPF-GAP` | 每个档案（母档 + 每个子档各一行）：空隙字节 / 总大小 / 占比（可回收空间的估算） |
 | INFO（仅 JSON） | `RPF-ENCRYPTED` | 目录表 AES/NG：经 fivefury 解密后照常检查（文本与 GUI 不显示） |
 | INFO（仅 JSON） | `PLAIN-STORAGE` | 条目裸数据存储（合法；file 条目 raw 存游戏能读） |
@@ -98,13 +99,13 @@ CLI 与 JSON 始终给英文 `detail`。
   `RPF-GAP`、218 个 `RPF-ENCRYPTED` INFO、0 ERROR/WARN（INFO 只在 JSON）。GUI 的整理报告现在也
   会显示 locked 数，避免把“有 locked 子档”的报告误读成全部整理完毕。
 
-### 穿透检查、deep 的 flags 检查与空隙报告（2026-12-25）
+### 穿透检查、flags 检查与空隙报告（2026-12-25）
 
 - **穿透**：`rpf check` / GUI 诊断对加密包解密后照常检查（`audit_path()`）；嵌套子档递归，
   加密子档经 `from_bytes(name=子档名)` 解表（NG 表密钥绑定子档名）。实测 mod `update.rpf`
   （外层 OPEN + 222 个 NG 子档，3.15 GB）全穿透非 deep 用时约 7.7 s；官方 `x64a.rpf`（NG）
   非 deep 约 1.1 s、deep 约 2.0 s。
-- **deep 新增 `ERROR RES-FLAGS-MISMATCH`**：resource（`.yft` / `_hi.yft` / `.ytd` 等）载荷
+- **`ERROR RES-FLAGS-MISMATCH`**（0.9.0 先在 deep 加入；2026-12-27 起默认浅扫也检查，未发布）：resource（`.yft` / `_hi.yft` / `.ytd` 等）载荷
   以独立 RSC7 头开头时，比较头偏移 8/12 的 word3/word4 与 RPF TOC 的 sysf/gfxf。不一致时
   引擎按 TOC 给出的段大小解压 → ERR_GEN_ZLIB_1 / BREAKPOINT（外部项目替换 res 条目时实锤：
   旧 gfxf 导致 zlib 失败）。正常零售 `x64a.rpf` 的 423 个 resource 是无 standalone 头的

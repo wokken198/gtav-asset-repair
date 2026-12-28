@@ -2,6 +2,38 @@
 
 Notable changes only. UI polish, internal fixes and development notes are left out on purpose.
 
+## [0.9.3] - 2026-12-29
+
+### Changed
+
+- **Smaller portable build.** Pillow's AVIF and WebP codecs and its FreeType text-rendering
+  module are no longer bundled: this tool only opens PNG/ICO images through Pillow and draws
+  with ImageDraw/ImageTk. The portable zip drops from about 35.2 MB to about 29.5 MB. Tcl/Tk
+  message catalogs are also trimmed to English and Chinese.
+- **Encrypted RPF handling is faster.** The portable build now includes PyCryptodome's
+  AES-256-ECB backend, which is used for encrypted RPF entries ahead of the Windows
+  CNG fallback. In a packaged probe, decrypting 8 MiB took 2.2 ms with Crypto against
+  120.3 ms with CNG (about 56x faster, identical output). Only the native modules the
+  AES path needs are bundled: the portable zip grows by about 0.35 MB instead of the
+  roughly 2.8 MB that the complete PyCryptodome hook would add. Portable users install
+  nothing; `pip install` pulls PyCryptodome in automatically, and Windows CNG remains
+  the fallback if the Crypto modules cannot load.
+- **RPF diagnosis: `RES-FLAGS-MISMATCH` runs in the default scan.** Resource entries with a
+  standalone RSC7 header are now compared against the RPF TOC `sysf/gfxf` by `rpf check` and
+  GUI Diagnose without `--deep` / Deep scan. Deep scan remains for the YED and YFT checks.
+- **Gen8 → Gen9: legacy-only material parameters no longer abort a conversion.** A parameter
+  that Gen9 has no slot for is dropped, matching CodeWalker and Alchemist, and the per-file
+  note names the shader, parameter and dropped value (for example
+  `ped_default.specularFalloffMult = 250`). Legacy default values are still dropped silently.
+  Covers `.ydd` and `.yft` material conversion.
+
+### Fixed
+
+- **Texture compression: option cards no longer clip their descriptions.** The Option 2
+  and Option 3 descriptions wrap and size their cards in both languages, including the
+  minimum window width. The Option 3 copy is shorter and the full rules sit under its
+  `?` help dot.
+
 ## [0.9.2] - 2026-12-27
 
 ### Fixed

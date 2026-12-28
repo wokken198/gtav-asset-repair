@@ -13,6 +13,10 @@ edition is [README.cn.md](README.cn.md).
 No Python, no install, no admin rights, and **no external tool** — archive reading and writing run on
 the bundled engine.
 
+Encrypted (AES / NG) RPF support is self-contained too: the package carries the fast AES backend, so
+there is nothing to install on your PC. If that backend cannot load on a machine, the tool uses
+Windows' built-in CNG automatically and keeps working (only slower).
+
 ---
 
 ## 1. Quick start
@@ -158,8 +162,8 @@ The page reports missing or wrong RSC7 headers, compression streams that do not 
 that run past the archive and empty YED vtables. A YFT octant map with an empty octant
 (`YFT-OCTANT-EMPTY`) or an out-of-range index (`YFT-OCTANT-BADIDX`) is a WARN that states the
 possible consequence (a collision query landing in an empty octant can read past the item array and
-crash with 0xC0000005; a latent risk, not a guaranteed crash; `octants is None` is legal). With deep
-scan it also reports `RES-FLAGS-MISMATCH` when a resource entry with a standalone RSC7 header has
+crash with 0xC0000005; a latent risk, not a guaranteed crash; `octants is None` is legal). The
+default scan also reports `RES-FLAGS-MISMATCH` when a resource entry with a standalone RSC7 header has
 word3/word4 different from the RPF TOC sysf/gfxf.
 
 Every archive, parent and child, gets a `GAP RPF-GAP` line with its unused space in bytes and

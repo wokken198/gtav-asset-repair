@@ -72,6 +72,7 @@ Rewriting costs speed and buys two things: **every output field can be compared 
 (`gen8to9 --json` reports per-file results, and the test suite pins whole-file comparisons against
 retail gen9 samples), and **nothing is written that the target format does not define** — unknown legacy
 material parameters are dropped at write time instead of being carried into a format that ignores them.
+When a non-default legacy value is discarded, the conversion note names its shader, parameter and value.
 
 If you only ever touch vanilla-shaped assets and want the fastest possible conversion, a patcher will
 do. If a pack comes from a third-party tool and misbehaves after conversion, the rewrite path tells you
@@ -192,10 +193,10 @@ does not decompress, or an entry whose payload runs past the archive. AES/NG tab
 through the vendored fivefury backend and every entry is checked by
 the same rules; nested child `.rpf` archives (plain or encrypted) are walked recursively. Each
 archive — the outer one and every child — also gets a `GAP RPF-GAP` line with the unused space in
-bytes and percent. With `Deep scan` on, it also reads the YED expression tables and the YFT
-collision octants, and compares an `RSC7` header's word3/word4 (sysf/gfxf) with the RPF TOC of
+bytes and percent. It also compares an `RSC7` header's word3/word4 (sysf/gfxf) with the RPF TOC of
 resource entries that carry a standalone header (`RES-FLAGS-MISMATCH`; a stale TOC value makes the
-engine decompress with the wrong segment sizes: ERR_GEN_ZLIB_1 / crash). INFO notices stay in the
+engine decompress with the wrong segment sizes: ERR_GEN_ZLIB_1 / crash). With `Deep scan` on, it
+also reads the YED expression tables and the YFT collision octants. INFO notices stay in the
 JSON output only; the text report and the page show errors, warnings and the gap lines.
 
 A YFT physics bound whose octant map has an empty octant, or an item outside the vertex array,
@@ -243,7 +244,7 @@ there but refuses the same call from an unsigned app, and the tool reports it as
 pip install -e .
 ```
 
-Python 3.11+, `numpy`, `Pillow`. One optional extra:
+Python 3.11+, `numpy`, `Pillow`, `pycryptodome` (all installed by `pip`). One optional extra:
 
 - **texconv.exe** (DirectXTex) — only `normals` and `scale` use it; on `PATH`, next to the exe, or pass
   `--texconv`. The portable build already ships it.
@@ -355,7 +356,7 @@ gtav-asset-repair ped fix "D:\mods\peds" --apply
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v     # 208 tests
+python -m unittest discover -s tests -v     # 209 tests
 powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1   # exe + portable zip
 ```
 
@@ -482,7 +483,8 @@ fragment 162 → 171），逐文件一行报告，末尾给总计。已经是 ge
 
 代价是速度，换来的是**每个输出字段都能和源文件对照**（`gen8to9 --json` 逐文件报告，测试里用
 GTAV 自带 gen9 样本做整文件比对），以及**不写目标格式没定义的东西**（旧版独有的材质参数在写出时
-丢弃，而不是带进一个会忽略它们的格式）。源文件从不修改。
+丢弃，而不是带进一个会忽略它们的格式）。被丢弃的非默认旧值会在转换备注里写明 shader、参数和原值。
+源文件从不修改。
 
 **两个世代一批处理。** 每个归档按自己的 RSC7 版本读写（5 = 增强版，13 = 旧版），混装的一批
 出来还是混装的：不会静默升级，也不会把旧文件写进错误的世代。转换是显式的一步；解不出来的文件
@@ -550,9 +552,9 @@ Blender 里改了组件却忘了变化文件——GTAV 就会出现部件错位�
 这页读取归档目录，逐条报告从字节里能证明的问题：资源条目缺 RSC7 头（CodeWalker 写入的签名）、
 压缩流解不开、条目载荷越过归档末尾、加密目录表。AES/NG 加密表经 vendored fivefury 解密后照常
 逐条检查，嵌套子 `.rpf`（明文或加密）递归穿透；每个档案（母档与每个子档）另给一行 `GAP RPF-GAP`
-空隙报告（字节与占比）。勾上「深度扫描」后，还会读 YED 表达式表与 YFT 碰撞八分位，并对带独立
-RSC7 头的 resource 条目比较头的 word3/word4（sysf/gfxf）与 RPF TOC：不一致报
-`RES-FLAGS-MISMATCH`（引擎按 TOC 段大小解压，旧值会 ERR_GEN_ZLIB_1 / 崩溃）。INFO 提示只留在
+空隙报告（字节与占比）。默认扫描还会对带独立 RSC7 头的 resource 条目比较头的 word3/word4
+（sysf/gfxf）与 RPF TOC：不一致报 `RES-FLAGS-MISMATCH`（引擎按 TOC 段大小解压，旧值会
+ERR_GEN_ZLIB_1 / 崩溃）；勾上「深度扫描」后，还会读 YED 表达式表与 YFT 碰撞八分位。INFO 提示只留在
 JSON 里，文本报告与页面只显示错误、警告与空隙行。
 
 YFT 物理 bound 的 octant 表有空项、或条目索引越过顶点数组时，报 `YFT-OCTANT-EMPTY` /
@@ -587,8 +589,8 @@ gtav-asset-repair rpf replace update.rpf common/data/action/branches.meta edited
 **输出放哪：** 选用户目录里的位置（如 `文档\gtav`），不要放在桌面根目录或盘根。Windows 的文件夹
 保护有时允许资源管理器在那里建目录，却拒绝没有签名的程序做同样的事，报 `WinError 5`。
 
-**从源码：** `pip install -e .`，需要 Python 3.11+、`numpy`、`Pillow`；`texconv.exe` 只有
-`normals` 与 `scale` 用得到（便携版已内置）。
+**从源码：** `pip install -e .`，需要 Python 3.11+、`numpy`、`Pillow`、`pycryptodome`（由 pip
+自动安装）；`texconv.exe` 只有 `normals` 与 `scale` 用得到（便携版已内置）。
 
 ## 快速上手
 

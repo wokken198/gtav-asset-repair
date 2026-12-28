@@ -31,7 +31,7 @@ from . import dds as ddsmod, settings
 from .normals import height_field, normal_from_height, shade_preview
 
 APP_TITLE = "gtav-asset-repair (Enhanced & Legacy)"
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 ISSUE_URL = "https://github.com/wokken198/gtav-asset-repair/issues"
 CHANGELOG_URL = "https://github.com/wokken198/gtav-asset-repair/blob/main/CHANGELOG.md"
 
@@ -188,15 +188,13 @@ LANG = {
         "mode.agg": "Option 3 \u00b7 Cap + in-game format rules",
         "mode.cap.desc": "Longer than {cap} \u2192 scaled down to {cap}; smaller textures stay untouched.",
         "mode.tier.desc": "The long edge drops to the closest of 1024 / 1536 / 2048 below it.",
-        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5 (normal with alpha keeps its format); grey colour maps never go to BC4; compressed stay (opaque BC3 → BC1); script_rt and render-target-flagged textures keep their format.",
+        "mode.agg.desc": "Cap at {cap}, then convert by the in-game rules: opaque → BC1, alpha → BC3, normal → BC5. See ? for the exceptions.",
         "help.ytd": (
-            "Cap - anything longer than the limit is scaled down to it.\n"
-            "Tier - the long edge snaps to 1024 / 1536 / 2048.\n"
-            "Option 3 - Cap, plus in-game format rules: opaque -> BC1, alpha -> BC3,\n"
-            "normal -> BC5 (normal with alpha keeps its format). Grey colour maps are\n"
-            "not single-channel and never go to BC4. Already-compressed textures are\n"
-            "not re-encoded (opaque BC3 -> BC1 only); script_rt and textures flagged\n"
-            "as render targets keep their format.\n"
+            "Option 3 - cap at the limit, then convert by the in-game rules.\n"
+            "Opaque → BC1, alpha → BC3, normal → BC5 (a normal with alpha keeps its format).\n"
+            "Grey colour maps never go to BC4.\n"
+            "Already compressed textures are not re-encoded (only an opaque BC3 becomes BC1).\n"
+            "script_rt, render-target-flagged and skip-process textures keep their format.\n"
             "Resized mip chains stop when the short side reaches 4 (same rule as Mip check).\n"
             "Test the result in game."
         ),
@@ -411,14 +409,15 @@ LANG = {
         "mode.agg": "方式 3 · 封顶 + 按游戏规律转格式",
         "mode.cap.desc": "超过 {cap} → 缩到 {cap}；更小的贴图不动。",
         "mode.tier.desc": "长边就近下调到 1024 / 1536 / 2048。",
-        "mode.agg.desc": "按 {cap} 封顶，并按游戏规律转换格式：不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；已压缩的不重压（仅不透明 BC3 → BC1）；script_rt 与带 render-target 标志（gen9 描述符位）的贴图保持原格式。",
+        "mode.agg.desc": "按 {cap} 封顶，再按游戏规律转格式：不透明 → BC1，带 alpha → BC3，法线 → BC5。例外见 ?。",
         "help.ytd": (
-            "上限：长边超过限制就压到限制。\n"
-            "档位：长边就近落到 1024 / 1536 / 2048。\n"
-            "方式 3：在上限基础上按游戏规律转格式——不透明→BC1，带 alpha→BC3，\n"
-            "法线→BC5（带 alpha 的法线保持原格式）；灰度颜色图不转 BC4；\n"
-            "已压缩的不重压（仅不透明 BC3→BC1）；script_rt 与带 render-target 标志的贴图保持原格式。\n"
-            "缩放后的 mip 也按游戏规律生成（短边到 4 就停，与 MIP 检查一致）。压完请进游戏验证。"
+            "方式 3：先按上限封顶，再按游戏规律转格式。\n"
+            "不透明 → BC1，带 alpha → BC3，法线 → BC5（带 alpha 的法线保持原格式）。\n"
+            "灰度颜色图不转 BC4。\n"
+            "已压缩的贴图不重新编码（只有不透明的 BC3 转成 BC1）。\n"
+            "script_rt、带 render-target 标志与标为跳过处理的贴图保持原格式。\n"
+            "缩放后的 mip 链在短边到 4 时停止（与 MIP 检查一致）。\n"
+            "压完请进游戏验证。"
         ),
         "files": "文件",
         "params": "参数",
@@ -583,7 +582,7 @@ LANG["zh"].update({k: v for k, v in PED_TEXT["zh"].items()})
 RPFDIAG_TEXT = {
     "en": {
         "page.rpfdiag.title": "RPF diagnosis",
-    "page.rpfdiag.sub": "Read-only structural scan of .rpf archives: AES / NG directory tables are decrypted and checked like plain ones, and nested child archives (plain or encrypted) are scanned too. Checks cover RSC7 headers, compression streams and entry bounds; deep scan adds YED tables (VFT, expression count), YFT collision octants (WARN when empty or out of range) and RSC7 word3/word4 vs the RPF TOC sysf/gfxf (RES-FLAGS-MISMATCH). Every archive gets a gap report (RPF-GAP). Nothing is modified; INFO notices are JSON-only.",
+    "page.rpfdiag.sub": "Read-only structural scan of .rpf archives: AES / NG directory tables are decrypted and checked like plain ones, and nested child archives (plain or encrypted) are scanned too. Checks cover RSC7 headers, compression streams, entry bounds and RSC7 word3/word4 vs the RPF TOC sysf/gfxf (RES-FLAGS-MISMATCH); deep scan adds YED tables (VFT, expression count) and YFT collision octants (WARN when empty or out of range). Every archive gets a gap report (RPF-GAP). Nothing is modified; INFO notices are JSON-only.",
         "rpfdiag.files": "Archives",
         "rpfdiag.report": "Report",
         "rpfdiag.start": "Diagnose",
@@ -596,7 +595,7 @@ RPFDIAG_TEXT = {
     },
     "zh": {
         "page.rpfdiag.title": "RPF 诊断",
-        "page.rpfdiag.sub": "只读扫描 .rpf 结构：AES/NG 目录表解密后与明文同样检查，并递归检查嵌套子档。检查 RSC7 头、压缩流与条目越界；深度扫描另查 YED 表（VFT、表达式数量）、YFT 碰撞八分位（空项或索引越界报 WARN），以及 RSC7 头 word3/word4 与 RPF TOC sysf/gfxf 是否一致（RES-FLAGS-MISMATCH）。每个档案给出空隙报告（RPF-GAP）。不改动文件；INFO 只写入 JSON。",
+        "page.rpfdiag.sub": "只读扫描 .rpf 结构：AES/NG 目录表解密后与明文同样检查，并递归检查嵌套子档。检查 RSC7 头、压缩流、条目越界，以及 RSC7 头 word3/word4 与 RPF TOC sysf/gfxf 是否一致（RES-FLAGS-MISMATCH）；深度扫描另查 YED 表（VFT、表达式数量）、YFT 碰撞八分位（空项或索引越界报 WARN）。每个档案给出空隙报告（RPF-GAP）。不改动文件；INFO 只写入 JSON。",
         "rpfdiag.files": "RPF 文件",
         "rpfdiag.report": "报告",
         "rpfdiag.start": "诊断",

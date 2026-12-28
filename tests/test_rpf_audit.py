@@ -232,7 +232,7 @@ class AuditPathTests(unittest.TestCase):
             self.assertIn("sub/child.rpf", [g.path for g in gaps], fname)
             self.assertEqual(rpf_audit.archive_file_count(path), 1)
 
-    def test_deep_detects_toc_flags_mismatch_on_standalone_yft(self):
+    def test_default_scan_detects_toc_flags_mismatch_on_standalone_yft(self):
         import struct as _struct
         from gtav_asset_repair import rpf7
 
@@ -243,13 +243,39 @@ class AuditPathTests(unittest.TestCase):
         old = _struct.unpack_from("<I", data, at + 8)[0]
         _struct.pack_into("<I", data, at + 8, old ^ 0x100)
         path = self._write("flags.rpf", bytes(data))
-        hits = [i for i in rpf_audit.audit_path(path, deep=True)
-                if i.rule == "RES-FLAGS-MISMATCH"]
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].level, "ERROR")
-        self.assertIn("ERR_GEN_ZLIB_1", hits[0].detail)
-        shallow = rpf_audit.audit_path(path, deep=False)
-        self.assertFalse([i for i in shallow if i.rule == "RES-FLAGS-MISMATCH"])
+        for deep in (False, True):
+            hits = [i for i in rpf_audit.audit_path(path, deep=deep)
+                    if i.rule == "RES-FLAGS-MISMATCH"]
+            self.assertEqual(len(hits), 1, deep)
+            self.assertEqual(hits[0].level, "ERROR")
+            self.assertIn("ERR_GEN_ZLIB_1", hits[0].detail)
+        # The decrypted fivefury path (encrypted archives) uses the same rule.
+        from types import SimpleNamespace
+        from fivefury.rpf import RpfResourceFileEntry, RpfResourcePageFlags
+        raw = b"RSC7" + _struct.pack("<III", 25, 0x100, 0)
+        entry = RpfResourceFileEntry(
+            name="car.yft", path="car.yft", file_size=len(raw),
+            system_flags=RpfResourcePageFlags(0), graphics_flags=RpfResourcePageFlags(0))
+
+        class _EncryptedArchiveStub:
+            encryption = SimpleNamespace(name="NG")
+
+            def iter_entries(self):
+                return [entry]
+
+            def read_entry_raw(self, item):
+                return raw
+
+            def _decrypt_entry_raw(self, item, data):
+                return data
+
+            def read_entry_standalone(self, item):
+                return raw
+
+        issues = rpf_audit._audit_fivefury(
+            _EncryptedArchiveStub(), "car.yft", deep=False, gaps=False)
+        self.assertEqual([i.rule for i in issues if i.rule == "RES-FLAGS-MISMATCH"],
+                         ["RES-FLAGS-MISMATCH"])
 
     def test_plain_gap_report_counts_appended_holes(self):
         import re

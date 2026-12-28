@@ -59,6 +59,18 @@ Two things to know before relying on it:
   worse terms — `CodeWalker.Core.dll` is a closed binary with **no licence file at all**,
   which is exactly why this dependency was replaced.
 
+### PyCryptodome 4.8.1 — bundled AES backend, BSD-2-Clause / public domain
+
+The portable Windows build bundles part of [PyCryptodome](https://www.pycryptodome.org/)
+4.8.1: the native AES-256-ECB modules (`_raw_aes`, `_raw_aesni`, `_raw_ecb`, `_cpuid_c`)
+plus the Python modules collected with the AES import. fivefury uses this backend for
+encrypted RPF entries when it is available and falls back to Windows CNG otherwise.
+PyCryptodome is partly public domain and partly BSD-2-Clause; the upstream licence text
+ships with the portable build as `LICENSE-PyCryptodome.rst` and is kept in this repository
+at `packaging/LICENSE-PyCryptodome.rst`. Other cipher, hash and public-key modules, as
+well as `Cryptodome` and `cffi`, are not bundled. `pip install` pulls PyCryptodome in as
+a runtime dependency; the portable build ships only the subset described above.
+
 ### texconv (DirectXTex, MIT)
 
 `texconv.exe` is expected to be supplied by the user, alongside the project or on `PATH`.

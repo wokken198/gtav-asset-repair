@@ -135,12 +135,12 @@ def audit_bytes(data, label="", deep=False, gaps=False):
                 "stored as plain data without an RSC7 header (starts with %s)" % raw[:4].hex(),
                 "legal in file entries; check only if the game misbehaves"))
             continue
+        if entry["kind"] == "res":
+            flag_issue = _toc_flags_issue(path, raw, entry.get("sysf", 0),
+                                          entry.get("gfxf", 0))
+            if flag_issue is not None:
+                issues.append(flag_issue)
         if deep:
-            if entry["kind"] == "res":
-                flag_issue = _toc_flags_issue(path, raw, entry.get("sysf", 0),
-                                              entry.get("gfxf", 0))
-                if flag_issue is not None:
-                    issues.append(flag_issue)
             issues.extend(_deep_checks(path, _suffix(entry["name"]), raw))
     return issues
 
@@ -153,7 +153,7 @@ def _toc_flags_issue(path, raw, sysf, gfxf):
     header, where the TOC flags are the only, authoritative size description.
     A stale TOC (system/graphics flags copied from an older blob) makes the
     engine cut the deflate stream at the old segment size: ERR_GEN_ZLIB_1 and a
-    BREAKPOINT crash.  Deep scan only.
+    BREAKPOINT crash.  Runs in the default scan as well as deep scan.
     """
     if len(raw) < 16 or raw[:4] != RSC7_MAGIC:
         return None
@@ -305,11 +305,11 @@ def _audit_fivefury(archive, label, deep=False, gaps=False):
                     issues.append(Issue("ERROR", "ENTRY-CORRUPT", path,
                                         "resource payload failed to decode", str(exc)[:160]))
                     continue
+                flag_issue = _toc_flags_issue(path, raw, entry.system_flags.value,
+                                              entry.graphics_flags.value)
+                if flag_issue is not None:
+                    issues.append(flag_issue)
                 if deep:
-                    flag_issue = _toc_flags_issue(path, raw, entry.system_flags.value,
-                                                  entry.graphics_flags.value)
-                    if flag_issue is not None:
-                        issues.append(flag_issue)
                     issues.extend(_deep_checks(path, suffix, standalone))
             else:
                 raw = archive.read_entry_bytes(entry)

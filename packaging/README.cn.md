@@ -11,6 +11,9 @@
 不需要 Python、不需要安装、不需要管理员权限，也**不需要任何外部工具**——读写归档全部由
 内置引擎完成。
 
+加密（AES / NG）RPF 也一样开箱即用：包里自带 AES 加速组件，你的电脑不需要另装任何东西。
+如果某台机器上这个组件加载不了，工具会自动改用 Windows 自带的 CNG，功能照常，只是慢一些。
+
 ---
 
 ## 1. 快速开始
@@ -135,7 +138,7 @@
 页面报告：RSC7 头缺失或错误、压缩流解不开、条目越过归档末尾、空 YED 虚表；YFT octant 表有
 空项（`YFT-OCTANT-EMPTY`）或索引越界（`YFT-OCTANT-BADIDX`）时报 WARN，并写明可能的后果
 （碰撞查询落入空 octant 时可能越界读取并崩溃 0xC0000005；潜在风险，不是必崩；`octants is None`
-合法）。深度扫描还会报 `RES-FLAGS-MISMATCH`：带独立 RSC7 头的 resource 条目，其头
+合法）。默认扫描还会报 `RES-FLAGS-MISMATCH`：带独立 RSC7 头的 resource 条目，其头
 word3/word4 与 RPF TOC 的 sysf/gfxf 不一致。每个档案（母档与每个子档）给一行 `GAP RPF-GAP`，
 写明空闲字节数与占比。INFO 提示（加密表、裸存储）只写入 JSON。
 

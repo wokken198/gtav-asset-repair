@@ -6,7 +6,7 @@ of minutes, so everything that can fail cheaply is checked first.
 ## 1. Version and text
 
 ```bash
-python -m unittest discover -s tests -q        # expect: Ran 208 tests, OK
+python -m unittest discover -s tests -q        # expect: Ran 209 tests, OK
 node --check dsh-plugin/index.js               # syntax only
 python -m json.tool dsh-plugin/package.json > /dev/null
 python -m json.tool dsh-plugin/locale/en.json > /dev/null
@@ -37,6 +37,22 @@ powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1 -Py "<python>"
 Output: `dist/gtav-asset-repair/` (the onedir folder) and
 `dist/gtav-asset-repair-portable.zip`. The script finds `texconv.exe` next to
 the repo or one level up; pass `-Texconv <path>` when it lives elsewhere.
+
+The build environment needs `numpy`, `Pillow`, PyInstaller (tested with 6.22.3) and
+PyCryptodome (tested with 4.8.1). PyCryptodome is optional at runtime, but the
+portable package ships its AES backend, so the build script checks for it and fails
+if it is missing. `packaging/hooks/hook-Crypto.py` overrides the stock PyInstaller
+hook: only the four native AES-256-ECB modules (`_raw_aes`, `_raw_aesni`, `_raw_ecb`,
+`_cpuid_c`) are bundled, Crypto uses its ctypes raw API, and `Cryptodome`/`cffi` stay
+excluded. After building, check that `_internal/Crypto` contains exactly those `.pyd`
+files and that the zip includes `LICENSE-PyCryptodome.rst` and `NOTICE.md`.
+
+The build also excludes Pillow's AVIF/WebP codecs and FreeType backend
+(`PIL.AvifImagePlugin`, `PIL._avif`, `PIL.WebPImagePlugin`, `PIL._webp`,
+`PIL._imagingft`): the tool only uses Pillow for PNG/ICO, resizing, filters, ImageDraw and
+ImageTk. Keep those exclusions; they remove about 5.7 MB from the zip. The prune step
+drops Tcl's tzdata, OpenSSL/hashlib pieces that are not needed and every Tcl/Tk message
+catalog except English and Chinese.
 
 The script has no one-file switch. That variant is optional, is not what the
 release ships, and only helps when the exe has to sit somewhere writable — run

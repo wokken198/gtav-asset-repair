@@ -204,6 +204,31 @@ class TestYddGroundTruth(unittest.TestCase):
         self.assertEqual(gen8to9.rsc7_version(out), gen8to9.GEN9_YDD_VERSION)
         self.assertEqual(gen8to9.readback_ydd_problems(raw, out), [])
 
+    def test_legacy_only_non_default_parameter_is_dropped_and_reported(self):
+        """A Gen9-less legacy override must be dropped, not abort the YDD.
+
+        A modded ped carried ped_default.specularFalloffMult=150; Gen9 has no
+        such parameter.  CodeWalker and Alchemist both drop it silently; this
+        converter drops it too but names the shader, parameter and value in the
+        conversion note.
+        """
+        ydd_api, _gen9, _hashing = gen8to9._ydd_modules()
+        name = "a_f_y_beach_01.ydd"
+        ydd = ydd_api.read_ydd(read(os.path.join(PED8, name)), path=name)
+        candidate = next(
+            parameter
+            for drawable in ydd.drawables
+            for material in drawable.drawable.materials
+            if material.shader_name == "ped_default"
+            for parameter in (material.parameters or ())
+            if parameter.name == "specularFalloffMult")
+        candidate.value = 150.0
+        legacy = ydd_api.build_ydd_bytes(ydd)
+        out, action, note = gen8to9.convert_bytes(legacy, name)
+        self.assertEqual(action, "converted")
+        self.assertIn("ped_default.specularFalloffMult = 150", note)
+        self.assertEqual(gen8to9.readback_ydd_problems(legacy, out), [])
+
     @unittest.skipUnless(os.path.isfile(os.path.join(PED_MOD8, "Kasumi.ydd")),
                          "素材不要动/ped_gen8/Kasumi.ydd not present")
     def test_bare_drawable_pack_keeps_its_legacy_vfts(self):
